@@ -191,6 +191,13 @@ button.chip.on { background: var(--sea); color: var(--bg); border-color: var(--s
 .entry .grid { margin-top: 12px; }
 .entry-foot { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 
+.memo { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 6px 6px 12px; border-radius: 14px; background: var(--soft); color: var(--muted); font-size: 14px; }
+.memo audio { flex: 1; height: 40px; }
+.memos .memo:first-child { margin-top: 4px; }
+.btn.on { background: #c62828; border-color: #c62828; color: #fff; }
+.fab.mic { right: auto; left: max(16px, env(safe-area-inset-left)); padding: 0 20px 0 16px; background: var(--sea); box-shadow: var(--shadow); }
+@media (prefers-color-scheme: dark) { .fab.mic { color: var(--bg); } }
+
 /* Fotos */
 .photo-grid { grid-template-columns: repeat(auto-fill, minmax(min(31%, 160px), 1fr)); gap: 4px; }
 .photo-grid button { border-radius: 6px; position: relative; }

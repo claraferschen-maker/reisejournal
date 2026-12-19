@@ -11,6 +11,7 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 - **Karte** (Straßenkarte und Satellit) mit allen Orten, Hotels, Routen und Fotos mit Standort
 - **GPS-Routen**: aufzeichnen, solange die App offen ist; außerdem GPX-Import aus Tracking-Apps und GPX-Export
 - **Reisetagebuch** pro Reisetag mit Text, Stimmung, Wetter, Fotos und Kommentaren
+- **Per Sprache:** Einträge diktieren (der Text wird automatisch aufgeräumt: „äh“, Wiederholungen, Satzzeichen, Großschreibung am Satzanfang) oder Sprachnotizen aufnehmen und später anhören
 - **Fotos**: werden verkleinert gespeichert und nach Tagen sortiert. Fotos mit GPS-Daten landen automatisch auf der Karte
 - **Ausgaben** nach Kategorie, auch in mehreren Währungen
 - **Packliste & To-dos**

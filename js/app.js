@@ -431,13 +431,14 @@ VIEWS.journal = d => {
     html += `<article class="card entry">${e.title ? `<h3>${esc(e.title)}</h3>` : ''}
       ${e.mood || e.weather ? `<div class="meta">${e.mood ? `<span class="chip">${ico('heart', 'sm')} ${esc(MOODS[e.mood])}</span>` : ''}${e.weather ? `<span class="chip">${esc(e.weather)}</span>` : ''}</div>` : ''}
       ${e.text ? `<div class="text">${esc(e.text)}</div>` : ''}
+      ${(e.memos || []).map(m => `<div class="memo">${ico('mic', 'sm')}<audio controls preload="metadata" src="${memoUrl(m)}"></audio><span>${fMemo(m.dur)}</span></div>`).join('')}
       ${ph.length ? `<div class="grid">${ph.map(p => `<button data-act="lb" data-scope="entry" data-sid="${esc(e.id)}" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt=""></button>`).join('')}</div>` : ''}
       ${cm.map(c => `<div class="comment"><p>${esc(c.text)}</p><small>${esc(U.fStamp(c.at))}</small></div>`).join('')}
       <div class="entry-foot"><button class="btn sm" data-act="editEntry" data-id="${esc(e.id)}">${ico('edit', 'sm')} Bearbeiten</button><button class="btn sm" data-act="comments" data-store="entries" data-id="${esc(e.id)}">${ico('chat', 'sm')} Kommentieren</button></div></article>`;
   }
   return {
-    html: `<div class="wrap">${html || `<div class="empty">${ico('book')}<h2>Euer Reisetagebuch</h2><p>Haltet fest, was ihr erlebt habt – mit Text, Stimmung, Wetter und Fotos. Jeder Eintrag landet beim passenden Reisetag.</p><button class="btn primary" data-act="addEntry">${ico('plus')} Ersten Eintrag schreiben</button></div>`}</div>`,
-    fab: `<button class="fab" data-act="addEntry">${ico('plus')}<span>Eintrag</span></button>`
+    html: `<div class="wrap">${html || `<div class="empty">${ico('book')}<h2>Euer Reisetagebuch</h2><p>Haltet fest, was ihr erlebt habt – mit Text, Stimmung, Wetter und Fotos. Jeder Eintrag landet beim passenden Reisetag.</p><div class="btns" style="justify-content:center"><button class="btn primary" data-act="addEntry">${ico('plus')} Ersten Eintrag schreiben</button><button class="btn" data-act="voiceEntry">${ico('mic')} Per Sprache</button></div></div>`}</div>`,
+    fab: `<button class="fab mic" data-act="voiceEntry" aria-label="Eintrag diktieren">${ico('mic')}<span>Sprechen</span></button><button class="fab" data-act="addEntry">${ico('plus')}<span>Eintrag</span></button>`
   };
 };
 
@@ -548,6 +549,7 @@ function fieldHtml(f, vals) {
       <div class="loc-link"><input id="locLink" type="text" inputmode="url" autocomplete="off" placeholder="… oder Google-Maps-Link / Koordinaten einfügen" aria-label="Google-Maps-Link oder Koordinaten"></div>
     </div>${hint}</div>`;
     case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="image/*"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
+    case 'voice': return `<div class="fld voice"><div class="btns" style="margin-top:-6px">${SR ? `<button type="button" class="btn sm" id="dictBtn" data-act="dictate" data-target="f_${f.target}">${ico('mic', 'sm')} Diktieren</button>` : ''}<button type="button" class="btn sm" id="memoBtn" data-act="memoRec">${ico('rec', 'sm')} Sprachnotiz aufnehmen</button><button type="button" class="btn sm" data-act="tidy" data-target="f_${f.target}">${ico('check', 'sm')} Text aufräumen</button></div><div class="memos" id="memoList"></div><p class="hint">${SR ? '„Diktieren“ schreibt mit, was du sagst, und räumt „äh“ und Wiederholungen automatisch weg (braucht Internet). Sag „Punkt“, „Komma“ oder „neuer Absatz“ für Satzzeichen. Eine Sprachnotiz speichert deine Stimme zum Anhören.' : 'Eine Sprachnotiz speichert deine Stimme zum späteren Anhören. Zum Diktieren kannst du auch die Mikrofon-Taste deiner Tastatur nutzen.'}</p></div>`;
     case 'hint': return `<p class="hint" style="margin:-6px 0 16px">${esc(f.label)}</p>`;
     default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}>${hint}</div>`;
   }
@@ -560,6 +562,7 @@ function collect(form, fields) {
     if (f.type === 'check') out[f.k] = el.checked;
     else if (f.type === 'rating') out[f.k] = +(form.querySelector(`input[name="f_${f.k}"]:checked`)?.value || 0);
     else if (f.type === 'location') out[f.k] = FORM.loc;
+    else if (f.type === 'voice') out[f.k] = FORM.memos;
     else if (f.type === 'photos') out[f.k] = { drop: $$(`#ph_${f.k} .t.gone:not(.new)`, form).map(x => x.dataset.pid), add: (FORM.files[f.k] || []).map(x => x.file) };
     else if (f.type === 'decimal') { const s = el.value.trim().replace(/\s/g, ''); out[f.k] = s === '' ? null : parseFloat(s.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s); }
     else out[f.k] = el.value.trim();
@@ -570,7 +573,9 @@ function formSheet({ title, fields, values = {}, onSave, onDelete, delAsk, delLa
   const s = openSheet(`<form novalidate>${head(title)}<div class="sheet-body"><p class="form-err" id="formErr" role="alert"></p>${fields.map(f => fieldHtml(f, values)).join('')}</div><div class="sheet-foot">${onDelete ? `<button type="button" class="btn ghost danger" data-del>${ico('trash')} ${esc(delLabel)}</button>` : ''}<button type="submit" class="btn primary">Speichern</button></div></form>`);
   const form = s.el.querySelector('form');
   const ctx = FORM = { s, loc: null, files: {}, onPick, onReverse, pin, map: null, marker: null, results: [] };
-  s.onClose = () => { if (FORM === ctx) FORM = null; };
+  s.onClose = () => { stopVoice(); if (FORM === ctx) FORM = null; };
+  const vf = flat(fields).find(f => f.type === 'voice');
+  if (vf) { ctx.memos = [...(values[vf.k] || [])]; drawMemos(); }
   const lf = flat(fields).find(f => f.type === 'location');
   if (lf) initLoc(s, values[lf.k], center);
   for (const r of $$('.rating', form)) {
@@ -778,14 +783,15 @@ async function applyPhotos(val, link) {
   if (val.add.length) await addPhotos(val.add, D.t.id, link);
 }
 
-function entryForm(e) {
+function entryForm(e, { dictate = false } = {}) {
   const photos = e ? D.photos.filter(x => x.entryId === e.id) : [];
-  formSheet({
+  const s = formSheet({
     title: e ? 'Eintrag bearbeiten' : 'Neuer Tagebucheintrag',
     fields: [
       { k: 'date', label: 'Tag', type: 'date', req: true },
       { k: 'title', label: 'Überschrift', ph: 'z. B. Dünen von Corralejo' },
       { k: 'text', label: 'Was habt ihr erlebt?', type: 'textarea', rows: 8 },
+      { k: 'memos', type: 'voice', target: 'text' },
       { type: 'row', fields: [{ k: 'mood', label: 'Stimmung', type: 'select', opts: MOODS.map((m, i) => [i || '', m || '—']) }, { k: 'weather', label: 'Wetter', ph: 'z. B. 23 °C, sonnig, windig' }] },
       { k: 'photos', label: 'Fotos', type: 'photos' }
     ],
@@ -794,6 +800,7 @@ function entryForm(e) {
       const { photos: ph, ...rest } = v;
       const o = e ? { ...e } : { id: U.uid(), tripId: D.t.id, comments: [] };
       Object.assign(o, rest, { mood: +v.mood || 0 });
+      if (!o.text && !o.title && !o.memos.length && !ph.add.length) throw new Error('Der Eintrag ist noch leer – schreib, diktiere oder nimm eine Sprachnotiz auf.');
       await db.put('entries', o);
       await applyPhotos(ph, { entryId: o.id });
       persistOnce();
@@ -801,6 +808,70 @@ function entryForm(e) {
     onDelete: e ? async () => { for (const ph of D.photos.filter(x => x.entryId === e.id)) { delete ph.entryId; await db.put('photos', ph); } await db.del('entries', e.id); } : null,
     delAsk: 'Diesen Eintrag löschen? Fotos bleiben in der Galerie.'
   });
+  if (dictate) startDictation($('#f_text', s.el), $('#dictBtn', s.el));
+}
+
+// ---------- Sprache: Diktieren und Sprachnotizen ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const memoUrls = new Map();
+function memoUrl(m) { let u = memoUrls.get(m.id); if (!u) { u = URL.createObjectURL(m.blob); memoUrls.set(m.id, u); } return u; }
+const fMemo = ms => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+let dict = null, recorder = null;
+const glue = (a, b) => !b.trim() ? a : !a.trim() ? b.trim().replace(/^./, c => c.toUpperCase()) : `${a.replace(/\s+$/, '')}${/[.!?]$/.test(a.trim()) ? ' ' + b.trim().replace(/^./, c => c.toUpperCase()) : ' ' + b.trim()}`;
+function startDictation(ta, btn) {
+  if (!ta) return;
+  if (dict) { dict.want = false; dict.r.stop(); return; }
+  if (!SR) { toast('Diktieren wird von diesem Browser nicht unterstützt – nutze die Mikrofon-Taste der Tastatur.', 5000); return; }
+  if (recorder) recorder.stop();
+  const r = new SR();
+  r.lang = 'de-DE'; r.interimResults = true; r.continuous = false;
+  const st = dict = { r, want: true, text: ta.value, session: '', silent: 0 };
+  const label = btn?.innerHTML;
+  const show = () => { ta.value = glue(st.text, st.session); ta.scrollTop = ta.scrollHeight; };
+  r.onresult = e => { st.session = [...e.results].map(x => x[0].transcript).join(''); st.silent = 0; show(); };
+  r.onerror = e => {
+    if (e.error === 'no-speech') { if (++st.silent >= 2) st.want = false; return; }
+    if (e.error === 'aborted') return;
+    st.want = false;
+    toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Das Mikrofon wurde nicht erlaubt.' : e.error === 'network' ? 'Diktieren braucht eine Internetverbindung.' : 'Diktieren unterbrochen: ' + e.error, 5000);
+  };
+  r.onend = () => {
+    st.text = glue(st.text, U.tidyText(st.session)); st.session = ''; ta.value = st.text;
+    if (st.want && dict === st) { try { r.start(); return; } catch { /* Neustart nicht möglich */ } }
+    if (dict === st) dict = null;
+    if (btn?.isConnected) { btn.classList.remove('on'); btn.innerHTML = label; }
+  };
+  try { r.start(); } catch { dict = null; toast('Diktieren konnte nicht starten'); return; }
+  if (btn) { btn.classList.add('on'); btn.innerHTML = `${ico('stop', 'sm')} Diktieren beenden`; }
+  toast('Sprich jetzt – ich schreibe mit', 2500);
+}
+async function toggleMemo(btn) {
+  if (recorder) { recorder.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Sprachaufnahmen werden von diesem Browser nicht unterstützt', 4000); return; }
+  if (dict) { dict.want = false; dict.r.stop(); }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast('Das Mikrofon wurde nicht erlaubt.', 4000); return; }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].find(t => MediaRecorder.isTypeSupported?.(t)) || '';
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : {});
+  const chunks = [], t0 = Date.now(), ctx = FORM, label = btn.innerHTML;
+  const timer = setInterval(() => { if (btn.isConnected) btn.innerHTML = `${ico('stop', 'sm')} Aufnahme beenden · ${fMemo(Date.now() - t0)}`; }, 500);
+  mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  mr.onstop = () => {
+    clearInterval(timer); stream.getTracks().forEach(t => t.stop()); recorder = null;
+    if (btn.isConnected) { btn.classList.remove('on'); btn.innerHTML = label; }
+    const blob = new Blob(chunks, { type: mr.mimeType || type || 'audio/webm' });
+    if (!blob.size || !ctx || FORM !== ctx) return;
+    ctx.memos.push({ id: U.uid(), blob, dur: Date.now() - t0, at: Date.now() });
+    drawMemos();
+  };
+  mr.start(1000); recorder = mr;
+  btn.classList.add('on'); btn.innerHTML = `${ico('stop', 'sm')} Aufnahme beenden · 0:00`;
+}
+function stopVoice() { if (dict) { dict.want = false; try { dict.r.stop(); } catch { /* egal */ } } if (recorder) recorder.stop(); }
+function drawMemos() {
+  const box = $('#memoList');
+  if (box && FORM?.memos) box.innerHTML = FORM.memos.map(m => `<div class="memo">${ico('mic', 'sm')}<audio controls preload="metadata" src="${memoUrl(m)}"></audio><span>${fMemo(m.dur)}</span><button type="button" class="icon-btn" data-act="memoDel" data-id="${esc(m.id)}" aria-label="Sprachnotiz entfernen">${ico('trash', 'sm')}</button></div>`).join('');
 }
 
 function expenseForm(x) {
@@ -917,6 +988,8 @@ async function exportBackup() {
     if (s === 'photos') {
       data.stores.photos = rows.map(({ blob, thumb, ...r }) => r);
       for (const p of rows) { files.push({ name: `photos/${p.id}.jpg`, data: p.blob }); if (p.thumb) files.push({ name: `thumbs/${p.id}.jpg`, data: p.thumb }); }
+    } else if (s === 'entries') {
+      data.stores.entries = rows.map(e => ({ ...e, memos: (e.memos || []).map(({ blob, ...m }) => { files.push({ name: `audio/${m.id}`, data: blob }); return { ...m, type: blob.type }; }) }));
     } else data.stores[s] = rows;
   }
   files.unshift({ name: 'reisejournal.json', data: JSON.stringify(data) });
@@ -949,6 +1022,7 @@ async function importBackup(file) {
         const th = files[`thumbs/${row.id}.jpg`];
         row.thumb = th ? new Blob([th], { type: 'image/jpeg' }) : row.blob;
       }
+      if (s === 'entries') row.memos = (row.memos || []).map(m => { const a = files[`audio/${m.id}`]; return a ? { ...m, blob: new Blob([a], { type: m.type || 'audio/webm' }) } : null; }).filter(Boolean);
       await db.raw(s, row);
     }
     persistOnce();
@@ -983,7 +1057,7 @@ async function openSettings() {
 
 function openQuickAdd() {
   const recHere = rec.active;
-  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren']];
+  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['voiceEntry', 'mic', 'Per Sprache'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren']];
   openSheet(`${head('Hinzufügen')}<div class="sheet-body"><div class="quick">${items.map(([a, i, l]) => `<button class="q" data-act="${a}" data-close="1">${ico(i)}<span>${l}</span></button>`).join('')}</div></div>`);
 }
 
@@ -1006,6 +1080,17 @@ const A = {
   placeFilter: ({ f }) => { ui.placeFilter = f; drawPlaces(); },
   showOnMap: ({ lat, lng }) => { ui.focus = [+lat, +lng]; goTab('map'); },
   addEntry: () => entryForm(),
+  voiceEntry: () => entryForm(null, { dictate: !!SR }),
+  dictate: ({ target }, el) => startDictation(document.getElementById(target), el),
+  memoRec: (_, el) => toggleMemo(el),
+  tidy: ({ target }) => {
+    const ta = document.getElementById(target); if (!ta || !ta.value.trim()) return;
+    const before = ta.value, after = U.tidyText(before, { commands: false });
+    if (after === before.trim()) { toast('Der Text ist schon sauber'); return; }
+    ta.value = after; ta.dataset.undo = before;
+    toast('Text aufgeräumt');
+  },
+  memoDel: async ({ id }) => { if (!FORM?.memos || !await ask('Diese Sprachnotiz entfernen?')) return; FORM.memos = FORM.memos.filter(m => m.id !== id); drawMemos(); },
   editEntry: ({ id }) => entryForm(D.entries.find(e => e.id === id)),
   addExpense: () => expenseForm(),
   editExpense: ({ id }) => expenseForm(D.expenses.find(e => e.id === id)),

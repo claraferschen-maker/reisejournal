@@ -282,3 +282,35 @@ export async function saveFile(blob, filename) {
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+
+// ---------- Diktierten Text aufräumen ----------
+// Entfernt Füllwörter und Stotterer, setzt gesprochene Satzzeichen und Großschreibung.
+const NL = '(?<!\\p{L})', NR = '(?!\\p{L})';
+const w = s => new RegExp(NL + '(?:' + s + ')' + NR, 'giu');
+export function tidyText(text, { commands = true } = {}) {
+  let t = String(text || '');
+  if (commands) {
+    t = t.replace(/\s*(?<!\p{L})neue[rn]? (?:absatz|zeile)(?!\p{L})[.,]?\s*/giu, '\n\n')
+      .replace(/\s*(?<!\p{L})(?:punkt)(?!\p{L})/giu, '.')
+      .replace(/\s*(?<!\p{L})(?:komma)(?!\p{L})/giu, ',')
+      .replace(/\s*(?<!\p{L})(?:fragezeichen)(?!\p{L})/giu, '?')
+      .replace(/\s*(?<!\p{L})(?:ausrufezeichen)(?!\p{L})/giu, '!')
+      .replace(/\s*(?<!\p{L})(?:doppelpunkt)(?!\p{L})/giu, ':');
+  }
+  t = t.replace(w('ä+h*m*|ä+hm+|ö+h*m+|ö+h+|e+h+m+|hm+|mhm|ah+m+'), '')    // äh, ähm, öhm, hm …
+    .replace(/(?<!\p{L})(\p{L}+)(?:[ ]+\1)+(?!\p{L})/giu, '$1')           // "wir wir" → "wir"
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ +([.,!?:;])/g, '$1')
+    .replace(/([,.!?:;])(?=\p{L})/gu, '$1 ')
+    .replace(/,\s*([.!?])/g, '$1')
+    .replace(/([.!?])\s*,/g, '$1')
+    .replace(/([^.!?:\n])[ ]*\n\n/g, '$1.\n\n')
+    .replace(/([.!?])\1+/g, '$1')
+    .replace(/^[ ,.]+/gm, '')
+    .replace(/ *\n */g, '\n')
+    .trim();
+  // Großschreibung am Satzanfang
+  t = t.replace(/(^|[.!?]\s+|\n\s*)(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
+  if (t && !/[.!?:…"“)]$/.test(t)) t += '.';
+  return t;
+}

@@ -1,5 +1,5 @@
 // Service Worker: App startet auch offline; Kartenkacheln werden zwischengespeichert.
-const VERSION = 'rj-v1';
+const VERSION = 'rj-v2';
 const SHELL = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/map.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/layers.png', 'vendor/images/layers-2x.png', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const TILE_HOSTS = /(basemaps\.cartocdn\.com|server\.arcgisonline\.com)$/;
 const FONT_HOSTS = /^fonts\.(googleapis|gstatic)\.com$/;
