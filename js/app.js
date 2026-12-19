@@ -60,18 +60,32 @@ function agoText(n) {
 function persistOnce() { if (!persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); } }
 
 // Titelbild ohne Foto: gezeichnetes Küstenmotiv
-const PALS = [
-  ['#ff9a6b', '#ffdcb5', '#fff3dc', '#1a8fbf', '#0d5f86', '#e7b880', '#c99358'],
-  ['#5fb8e6', '#d3eefb', '#fffbea', '#1279a8', '#0a4d70', '#dcc39a', '#b8996a'],
-  ['#2d4470', '#e38c6f', '#ffd38c', '#28506e', '#173450', '#6b5563', '#433447'],
-  ['#8fd0c0', '#eaf6ef', '#fffbe8', '#2f9c95', '#1d6b6b', '#c9b98a', '#9a8a5c']
+const PALS = [ // Himmel oben, Himmel unten, Sonne, Meer oben, Meer unten, Sand hell, Sand dunkel, Segel
+  ['#7fd6f2', '#dcf6fb', '#ffd66b', '#3fd6cb', '#0b98a6', '#fdebc9', '#f2d29d', '#ff8a6b'],
+  ['#ff9f80', '#ffe0c2', '#fff1cf', '#33c9c1', '#0a7e93', '#fbe4c0', '#ecc48f', '#ffffff'],
+  ['#9ee6e0', '#effcfa', '#ffcf5c', '#4dd3c9', '#138aa0', '#fff0d4', '#f3d6a6', '#ff7a59'],
+  ['#8cc8f5', '#e6f5ff', '#fff4c2', '#28c4c8', '#0b6f93', '#fde8c6', '#efcb96', '#ffb347']
 ];
 function poster(seed = '') {
   let h = 7; for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const [s1, s2, sun, sea1, sea2, l1, l2] = PALS[h % PALS.length];
+  const [s1, s2, sun, sea1, sea2, l1, l2, sail] = PALS[h % PALS.length];
   const g = 'p' + (h % 1e6);
-  const sx = 90 + (h % 220);
-  return `<svg class="cover" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${g}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient><linearGradient id="${g}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sea1}"/><stop offset="1" stop-color="${sea2}"/></linearGradient></defs><rect width="400" height="260" fill="url(#${g}a)"/><circle cx="${sx}" cy="104" r="36" fill="${sun}"/><path d="M0 150C60 116 110 124 160 138S262 108 322 126 384 140 400 132V168H0Z" fill="${l2}" opacity=".8"/><path d="M0 156C40 146 70 150 100 158S170 150 210 160V170H0Z" fill="${l1}" opacity=".6"/><rect y="160" width="400" height="100" fill="url(#${g}b)"/><path d="M0 178q25-6 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0M20 198q25-6 50 0t50 0 50 0 50 0 50 0 50 0 50 0" stroke="#fff" stroke-opacity=".3" stroke-width="2" fill="none"/><path d="M0 260V214C70 196 150 200 230 222S350 236 400 220V260Z" fill="${l1}"/><path d="M0 260V234C90 222 170 230 250 246S360 254 400 248V260Z" fill="${l2}" opacity=".6"/></svg>`;
+  const sx = 200 + (h % 50), bx = 112 + (h % 36);
+  return `<svg class="cover" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${g}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient><linearGradient id="${g}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sea1}"/><stop offset="1" stop-color="${sea2}"/></linearGradient></defs>
+<rect width="400" height="260" fill="url(#${g}a)"/>
+<circle cx="${sx}" cy="72" r="48" fill="${sun}" opacity=".3"/><circle cx="${sx}" cy="72" r="30" fill="${sun}"/>
+<path d="M${sx - 120} 56q6-7 12 0q6-7 12 0M${sx - 88} 42q5-6 10 0q5-6 10 0" stroke="#24606b" stroke-opacity=".55" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+<path d="M0 108q30-10 60-2t70 0 80-4 60 2 70-4 60 2V128H0Z" fill="#fff" opacity=".35"/>
+<rect y="120" width="400" height="140" fill="url(#${g}b)"/>
+<path d="M-10 140q20-8 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0M10 162q20-8 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0M-10 186q20-8 40 0t40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0 40 0" stroke="#fff" stroke-opacity=".35" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+<path d="M${bx} 148h46l-7 10h-32z" fill="#fff"/><path d="M${bx + 23} 146V100l22 46z" fill="${sail}"/><path d="M${bx + 20} 146V108l-16 38z" fill="#fff" opacity=".92"/>
+<path d="M0 260V214C80 196 170 202 250 220S360 236 400 222V260Z" fill="${l1}"/>
+<path d="M0 214C80 196 170 202 250 220S360 236 400 222" stroke="#fff" stroke-width="5" stroke-opacity=".8" fill="none" stroke-dasharray="14 8" stroke-linecap="round"/>
+<path d="M0 260V238C100 228 190 236 280 250S370 256 400 252V260Z" fill="${l2}" opacity=".55"/>
+<g transform="translate(-44 0)"><path d="M352 246C348 222 342 196 326 172" stroke="#a26b45" stroke-width="7" fill="none" stroke-linecap="round"/>
+<path d="M326 172c-18-14-42-12-54 0 20-4 36-2 54 0zM326 172c-4-20-22-32-40-30 16 6 28 16 40 30zM326 172c10-18 30-26 48-20-18 2-34 10-48 20zM326 172c18-8 40-2 50 12-18-8-34-10-50-12zM326 172c2-20 14-34 30-38-12 10-22 22-30 38z" fill="#2fae7a"/>
+<circle cx="321" cy="176" r="4" fill="#7a4a2c"/><circle cx="330" cy="177" r="4" fill="#7a4a2c"/></g>
+</svg>`;
 }
 const coverHtml = (t, p) => p ? `<img class="cover" src="${purl(p, true)}" alt="">` : poster(t.id + t.title);
 
