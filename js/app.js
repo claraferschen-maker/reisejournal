@@ -1,0 +1,1202 @@
+// Reisejournal – App-Logik
+import { db, STORES } from './db.js';
+import * as U from './util.js';
+import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
+import { makeMap, pinIcon, photoIcon, meIcon, ROUTE_COLORS } from './map.js';
+
+const { esc } = U;
+const L = window.L;
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const app = $('#app');
+const CURRENCIES = ['EUR', 'USD', 'GBP', 'CHF', 'DKK', 'SEK', 'NOK', 'PLN', 'CZK', 'HUF', 'HRK', 'TRY', 'MAD', 'EGP', 'AED', 'THB', 'JPY', 'AUD', 'CAD', 'MXN'];
+const TABS = [['overview', 'Übersicht', 'home'], ['map', 'Karte', 'map'], ['places', 'Orte', 'pin'], ['journal', 'Tagebuch', 'book'], ['photos', 'Fotos', 'image']];
+
+let route = parseHash();
+let D = null;            // Daten der geöffneten Reise
+let maps = [];           // Karten der aktuellen Ansicht
+let tripMap = null;
+let renderId = 0;
+let FORM = null;         // aktives Formular
+let LB = null;           // Foto-Ansicht
+let installPrompt = null;
+let persistAsked = false;
+const ui = { placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
+
+// ---------- kleine Bausteine ----------
+const urls = new Map();
+function purl(p, full) {
+  const k = p.id + (full ? 'f' : 't');
+  let u = urls.get(k);
+  if (!u) { u = URL.createObjectURL(full ? p.blob : (p.thumb || p.blob)); urls.set(k, u); }
+  return u;
+}
+function killMap(m) { try { m.stop(); m.remove(); } catch { /* schon entfernt */ } }
+function fixSize(m) { setTimeout(() => { if (m._loaded && m.getContainer().isConnected) m.invalidateSize(); }, 320); }
+function dropUrls(id) { for (const s of ['f', 't']) { const u = urls.get(id + s); if (u) { URL.revokeObjectURL(u); urls.delete(id + s); } } }
+
+let toastT;
+function toast(msg, ms = 2800) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms);
+}
+const stars = n => `<span class="stars" role="img" aria-label="${n} von 5 Sternen">${[1, 2, 3, 4, 5].map(i => ico('star', i <= n ? 'fill' : 'fill off')).join('')}</span>`;
+const initials = s => (s || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const stat = (v, l) => `<div><b>${esc(String(v))}</b><span>${esc(l)}</span></div>`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const fill = (sel, v) => { const el = $(sel); if (el && !el.value.trim() && v) el.value = v; };
+const ll = o => o && o.lat != null ? { lat: o.lat, lng: o.lng } : null;
+const geoErr = e => ({ 1: 'Zugriff auf den Standort wurde nicht erlaubt', 2: 'Position nicht verfügbar', 3: 'Zeitüberschreitung' })[e?.code] || 'unbekannter Fehler';
+const defDate = () => !D ? U.today() : U.today() > D.t.end ? D.t.end : U.today();
+function agoText(n) {
+  if (n <= 0) return 'Heute zurückgekehrt';
+  if (n === 1) return 'Gestern zurückgekehrt';
+  if (n < 45) return `Vor ${n} Tagen`;
+  if (n < 365) return `Vor ${Math.round(n / 30)} Monaten`;
+  const y = Math.round(n / 365);
+  return y === 1 ? 'Vor einem Jahr' : `Vor ${y} Jahren`;
+}
+function persistOnce() { if (!persistAsked) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); } }
+
+// Titelbild ohne Foto: gezeichnetes Küstenmotiv
+const PALS = [
+  ['#ff9a6b', '#ffdcb5', '#fff3dc', '#1a8fbf', '#0d5f86', '#e7b880', '#c99358'],
+  ['#5fb8e6', '#d3eefb', '#fffbea', '#1279a8', '#0a4d70', '#dcc39a', '#b8996a'],
+  ['#2d4470', '#e38c6f', '#ffd38c', '#28506e', '#173450', '#6b5563', '#433447'],
+  ['#8fd0c0', '#eaf6ef', '#fffbe8', '#2f9c95', '#1d6b6b', '#c9b98a', '#9a8a5c']
+];
+function poster(seed = '') {
+  let h = 7; for (const c of seed) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const [s1, s2, sun, sea1, sea2, l1, l2] = PALS[h % PALS.length];
+  const g = 'p' + (h % 1e6);
+  const sx = 90 + (h % 220);
+  return `<svg class="cover" viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${g}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${s1}"/><stop offset="1" stop-color="${s2}"/></linearGradient><linearGradient id="${g}b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sea1}"/><stop offset="1" stop-color="${sea2}"/></linearGradient></defs><rect width="400" height="260" fill="url(#${g}a)"/><circle cx="${sx}" cy="104" r="36" fill="${sun}"/><path d="M0 150C60 116 110 124 160 138S262 108 322 126 384 140 400 132V168H0Z" fill="${l2}" opacity=".8"/><path d="M0 156C40 146 70 150 100 158S170 150 210 160V170H0Z" fill="${l1}" opacity=".6"/><rect y="160" width="400" height="100" fill="url(#${g}b)"/><path d="M0 178q25-6 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0M20 198q25-6 50 0t50 0 50 0 50 0 50 0 50 0 50 0" stroke="#fff" stroke-opacity=".3" stroke-width="2" fill="none"/><path d="M0 260V214C70 196 150 200 230 222S350 236 400 220V260Z" fill="${l1}"/><path d="M0 260V234C90 222 170 230 250 246S360 254 400 248V260Z" fill="${l2}" opacity=".6"/></svg>`;
+}
+const coverHtml = (t, p) => p ? `<img class="cover" src="${purl(p, true)}" alt="">` : poster(t.id + t.title);
+
+// ---------- Sheets, Dialoge ----------
+const sheets = [];
+function openSheet(html, { onClose } = {}) {
+  const bg = document.createElement('div');
+  bg.className = 'sheet-bg';
+  bg.style.zIndex = 2000 + sheets.length;
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(s); });
+  document.body.append(bg);
+  const s = { el: bg, onClose, maps: [] };
+  sheets.push(s);
+  document.body.style.overflow = 'hidden';
+  return s;
+}
+function closeSheet(s = sheets[sheets.length - 1]) {
+  const i = sheets.indexOf(s);
+  if (i < 0) return;
+  sheets.splice(i, 1);
+  s.maps.forEach(killMap);
+  s.el.remove();
+  if (!sheets.length && !LB) document.body.style.overflow = '';
+  const cb = s.onClose; s.onClose = null; cb?.();
+}
+function closeAll() { while (sheets.length) closeSheet(); closeLightbox(); }
+function ask(text, ok = 'Löschen', danger = true) {
+  return new Promise(res => {
+    const s = openSheet(`<div class="sheet-body"><p style="font-size:17px;margin:6px 0 2px">${esc(text)}</p></div><div class="sheet-foot"><button class="btn" data-no>Abbrechen</button><button class="btn ${danger ? 'primary' : 'sea'}" data-yes>${esc(ok)}</button></div>`, { onClose: () => res(false) });
+    s.el.querySelector('[data-yes]').onclick = () => { s.onClose = null; closeSheet(s); res(true); };
+    s.el.querySelector('[data-no]').onclick = () => closeSheet(s);
+  });
+}
+const head = t => `<div class="sheet-head"><h2>${esc(t)}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="Schließen">${ico('close')}</button></div>`;
+
+function pickFiles(accept = 'image/*', multiple = true) {
+  return new Promise(res => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.multiple = multiple; inp.style.display = 'none';
+    if (accept) inp.accept = accept;
+    document.body.append(inp);
+    inp.addEventListener('change', () => { res([...inp.files]); inp.remove(); });
+    inp.addEventListener('cancel', () => { res([]); inp.remove(); });
+    inp.click();
+  });
+}
+
+async function addPhotos(files, tripId, link = {}) {
+  if (!files.length) return [];
+  const ids = []; let geo = 0, bad = 0;
+  for (let i = 0; i < files.length; i++) {
+    toast(files.length > 1 ? `Foto ${i + 1} von ${files.length} wird gespeichert …` : 'Foto wird gespeichert …', 60000);
+    try {
+      const r = await U.processPhoto(files[i]);
+      const p = { id: U.uid(), tripId, caption: '', comments: [], ...r, ...link };
+      if (p.lat == null) { delete p.lat; delete p.lng; } else geo++;
+      await db.put('photos', p);
+      ids.push(p.id);
+    } catch { bad++; }
+  }
+  toast(`${plural(ids.length, 'Foto', 'Fotos')} gespeichert${geo ? ` · ${geo} mit Standort auf der Karte` : ''}${bad ? ` · ${bad} nicht lesbar` : ''}`);
+  persistOnce();
+  return ids;
+}
+
+// ---------- Routing ----------
+function parseHash() {
+  const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  return h[0] === 'trip' && h[1] ? { view: 'trip', id: h[1], tab: h[2] || 'overview' } : { view: 'home' };
+}
+addEventListener('hashchange', () => { closeAll(); route = parseHash(); scrollTo(0, 0); render(); });
+
+async function render() {
+  const my = ++renderId;
+  maps.forEach(killMap); maps = []; tripMap = null; rec.onPoint = null;
+  try {
+    if (route.view === 'trip') await renderTrip(my);
+    else { D = null; await renderHome(my); }
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = `<div class="empty"><h2>Da ist etwas schiefgelaufen</h2><p>${esc(e.message)}</p><a class="btn" href="#">Zur Startseite</a></div>`;
+  }
+}
+async function refresh() { const y = scrollY; await render(); scrollTo(0, y); }
+function goTab(tab) {
+  const h = `#/trip/${D.t.id}/${tab}`;
+  if (location.hash === h) { closeAll(); render(); } else location.hash = h;
+}
+
+// ---------- Startseite ----------
+const byStart = (a, b) => a.t.start.localeCompare(b.t.start);
+function statusBlock(t, s, tag) {
+  const dest = t.destination && t.destination !== t.title ? `${esc(t.destination)} · ` : '';
+  let top, bottom;
+  if (s.phase === 'soon') {
+    const days = Math.ceil(s.ms / 864e5);
+    top = t.countdown === false ? 'Geplante Reise' : 'Countdown bis zur Abreise';
+    if (t.countdown === false) bottom = `<span class="status-pill">${days === 1 ? 'Morgen geht’s los' : `In ${days} Tagen`}</span>`;
+    else {
+      const p = U.countdownParts(s.ms);
+      bottom = `<div class="cd" data-cd="${U.parseDate(t.start, t.startTime).getTime()}">${[[p.d, 'Tage'], [p.h, 'Std.'], [p.m, 'Min.'], [p.s, 'Sek.']].map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join('')}</div>`;
+    }
+  } else if (s.phase === 'now') {
+    top = 'Gerade unterwegs';
+    bottom = `<span class="status-pill">Tag ${s.day} von ${s.total}</span><div class="progress"><i style="width:${Math.round(s.day / s.total * 100)}%"></i></div>`;
+  } else {
+    top = 'Erinnerung';
+    bottom = `<span class="status-pill past">${agoText(s.ago)}</span>`;
+  }
+  return `<div class="kicker">${top}</div><${tag}>${esc(t.title)}</${tag}><p class="dates">${dest}${esc(U.fRange(t.start, t.end))} · ${plural(s.total, 'Tag', 'Tage')}</p>${bottom}`;
+}
+function shortStatus(s) {
+  if (s.phase === 'soon') { const d = Math.ceil(s.ms / 864e5); return d <= 1 ? 'Morgen geht’s los' : `Noch ${d} Tage`; }
+  if (s.phase === 'now') return `Tag ${s.day} von ${s.total}`;
+  return agoText(s.ago);
+}
+const tripCard = ({ t, s }, cover) => `<a class="trip-card" href="#/trip/${esc(t.id)}"><div class="thumb">${cover ? `<img src="${purl(cover)}" alt="">` : poster(t.id + t.title)}</div><div><h3>${esc(t.title)}</h3><p>${esc(U.fRange(t.start, t.end))}</p>${t.destination ? `<p>${esc(t.destination)}</p>` : ''}<span class="tag">${shortStatus(s)}</span></div></a>`;
+const tripSection = (title, items, covers) => items.length ? `<section class="sec"><div class="sec-head"><h2>${title}</h2></div><div class="trips">${items.map(x => tripCard(x, covers[x.t.id])).join('')}</div></section>` : '';
+
+async function renderHome(my) {
+  const trips = await db.all('trips');
+  const covers = {};
+  for (const t of trips) if (t.coverId) { const p = await db.get('photos', t.coverId); if (p) covers[t.id] = p; }
+  if (my !== renderId) return;
+  const now = new Date();
+  const list = trips.map(t => ({ t, s: U.tripStatus(t, now) }));
+  const cur = list.filter(x => x.s.phase === 'now').sort(byStart);
+  const soon = list.filter(x => x.s.phase === 'soon').sort(byStart);
+  const past = list.filter(x => x.s.phase === 'past').sort(byStart).reverse();
+  const feat = cur[0] || soon[0];
+  document.body.className = 'home';
+  const heroHtml = feat
+    ? `<a class="hero" href="#/trip/${esc(feat.t.id)}">${coverHtml(feat.t, covers[feat.t.id])}<div class="hero-in">${statusBlock(feat.t, feat.s, 'h2')}</div></a>`
+    : `<section class="hero">${poster('start')}<div class="hero-in"><div class="kicker">${trips.length ? 'Zeit für die nächste Reise' : 'Willkommen'}</div><h2>Wohin geht’s als Nächstes?</h2><p class="dates">Leg die Reise schon vorher an, hinterlege dein Hotel und zähl die Tage bis zur Abreise.</p><button class="btn primary" data-act="newTrip" style="align-self:flex-start">${ico('plus')} Reise anlegen</button></div></section>`;
+  app.innerHTML = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>
+  ${heroHtml}
+  <main class="wrap">
+    ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
+    ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
+    ${tripSection('Erinnerungen', past, covers)}
+    ${trips.some(t => t.center) ? '<section class="sec"><div class="sec-head"><h2>Deine Reisekarte</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
+  </main>
+  <button class="fab" data-act="newTrip">${ico('plus')}<span>Neue Reise</span></button>`;
+  const wm = $('#worldmap');
+  if (wm) {
+    const m = makeMap(wm, { center: [30, 0], zoom: 2, layers: false });
+    maps.push(m);
+    const pts = trips.filter(t => t.center).map(t => {
+      L.marker(t.center, { icon: pinIcon('sight') }).addTo(m)
+        .bindPopup(`<b>${esc(t.title)}</b><br>${esc(U.fRange(t.start, t.end))}<br><a class="btn sm sea" href="#/trip/${esc(t.id)}">Öffnen</a>`);
+      return t.center;
+    });
+    if (pts.length === 1) m.setView(pts[0], 6); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6 });
+  }
+}
+
+// ---------- Reise ----------
+async function loadTrip(id) {
+  const t = await db.get('trips', id);
+  if (!t) return null;
+  const [hotels, places, entries, photos, routes, people, expenses] = await Promise.all(['hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses'].map(s => db.byTrip(s, id)));
+  photos.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  routes.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.createdAt - b.createdAt);
+  return { t, hotels, places, entries, photos, routes, people, expenses };
+}
+
+async function renderTrip(my) {
+  const d = await loadTrip(route.id);
+  if (my !== renderId) return;
+  if (!d) { location.hash = ''; return; }
+  D = d;
+  const tab = TABS.some(x => x[0] === route.tab) ? route.tab : 'overview';
+  const view = VIEWS[tab](d);
+  document.body.className = 'trip';
+  app.innerHTML = `<header class="bar"><a class="icon-btn" href="#" aria-label="Alle Reisen">${ico('back')}</a><div class="bar-title"><b>${esc(d.t.title)}</b><small>${esc(U.fRange(d.t.start, d.t.end))}</small></div><button class="icon-btn" data-act="editTrip" aria-label="Reise bearbeiten">${ico('edit')}</button></header>
+  <main class="tab-${tab}">${view.html}</main>
+  ${view.fab || ''}
+  <nav class="nav" aria-label="Bereiche der Reise">${TABS.map(([k, l, i]) => `<a href="#/trip/${esc(d.t.id)}/${k}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}</span></a>`).join('')}</nav>`;
+  view.after?.();
+}
+
+const VIEWS = {};
+const dayHead = (t, date) => {
+  const within = date >= t.start && date <= t.end;
+  return `<div class="day-head">${within ? `<b>Tag ${U.daysBetween(t.start, date) + 1}</b>` : ''}<span>${esc(U.fWeek(date))}</span></div>`;
+};
+
+// Übersicht
+VIEWS.overview = d => {
+  const { t } = d;
+  const s = U.tripStatus(t);
+  const cover = d.photos.find(p => p.id === t.coverId);
+  const km = d.routes.reduce((a, r) => a + (r.distance || 0), 0);
+  const tot = expTotals(d.expenses, t.currency);
+  const html = `<section class="hero trip-hero">${coverHtml(t, cover)}<div class="hero-in">${statusBlock(t, s, 'h1')}</div></section>
+  <div class="wrap">
+    <div class="stats">${stat(s.total, s.total === 1 ? 'Tag' : 'Tage')}${stat(d.places.filter(p => p.status !== 'wish').length, 'Orte')}${stat(d.photos.length, 'Fotos')}${stat(km ? U.fKm(km) : '–', 'Strecke')}${stat(tot.main ? U.money(tot.main.sum, tot.main.cur, 0) : '–', 'Ausgaben')}</div>
+    ${hotelSection(d)}
+    ${peopleSection(d)}
+    ${routeSection(d)}
+    ${expenseSection(d, tot)}
+    ${s.phase !== 'past' || (t.packing || []).length ? packSection(t) : ''}
+    ${t.notes || t.companions ? `<section class="sec"><div class="sec-head"><h2>Notizen</h2><button class="btn sm" data-act="editTrip">${ico('edit', 'sm')} Bearbeiten</button></div><div class="card">${t.companions ? `<p><b>Mitreisende:</b> ${esc(t.companions)}</p>` : ''}${t.notes ? `<p class="notes">${esc(t.notes)}</p>` : ''}</div></section>` : ''}
+  </div>`;
+  return { html, fab: `<button class="fab" data-act="quickAdd">${ico('plus')}<span>Hinzufügen</span></button>` };
+};
+
+function hotelSection(d) {
+  const hs = [...d.hotels].sort((a, b) => (a.checkIn || '').localeCompare(b.checkIn || ''));
+  return `<section class="sec"><div class="sec-head"><h2>Unterkunft</h2>${hs.length ? `<button class="btn sm" data-act="addHotel">${ico('plus', 'sm')} Weitere</button>` : ''}</div>
+  ${hs.length ? `<div class="cards">${hs.map(h => hotelCard(h, d)).join('')}</div>`
+    : `<div class="card empty"><p>Noch kein Hotel hinterlegt. Trag Name, Adresse, Zimmernummer, Buchungsnummer und das nette Personal ein – dann hast du alles griffbereit.</p><button class="btn primary" data-act="addHotel">${ico('bed')} Hotel hinterlegen</button></div>`}</section>`;
+}
+function hotelCard(h, d) {
+  const staff = d.people.filter(p => p.hotelId === h.id);
+  const web = h.website ? (/^https:\/\//.test(h.website) || /^http:\/\//.test(h.website) ? `<a href="${esc(h.website)}" target="_blank" rel="noopener">${esc(h.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : esc(h.website)) : '';
+  const facts = [
+    ['Check-in', esc([U.fWeek(h.checkIn), h.checkInTime && `ab ${h.checkInTime} Uhr`].filter(Boolean).join(', '))],
+    ['Check-out', esc([U.fWeek(h.checkOut), h.checkOutTime && `bis ${h.checkOutTime} Uhr`].filter(Boolean).join(', '))],
+    ['Buchungsnummer', esc(h.booking)],
+    ['Telefon', h.phone ? `<a href="tel:${esc(h.phone.replace(/[^+\d]/g, ''))}">${esc(h.phone)}</a>` : ''],
+    ['WLAN', esc(h.wifi)],
+    ['Website', web]
+  ].filter(f => f[1]);
+  return `<article class="card">
+    <div class="hotel-head"><span class="badge-ico">${ico('bed')}</span><div><h3>${esc(h.name)}</h3>${h.address ? `<p>${esc(h.address)}</p>` : ''}${h.rating ? stars(h.rating) : ''}</div><button class="icon-btn" data-act="editHotel" data-id="${esc(h.id)}" aria-label="Unterkunft bearbeiten">${ico('edit')}</button></div>
+    ${h.room ? `<div class="room"><span>Zimmer</span><b>${esc(h.room)}</b></div>` : ''}
+    ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
+    ${h.notes ? `<p class="notes" style="margin-top:12px">${esc(h.notes)}</p>` : ''}
+    <h4 class="sub">Personal & Kontakte</h4>
+    ${staff.length ? staff.map(p => personRow(p, d)).join('') : '<p class="muted small">Noch niemand eingetragen – z. B. die nette Dame an der Rezeption.</p>'}
+    <div class="btns"><button class="btn sm" data-act="addPerson" data-hotel="${esc(h.id)}">${ico('users', 'sm')} Person hinzufügen</button>${h.lat != null ? `<button class="btn sm" data-act="showOnMap" data-lat="${h.lat}" data-lng="${h.lng}">${ico('map', 'sm')} Karte</button><a class="btn sm" href="${U.gmaps(h.lat, h.lng)}" target="_blank" rel="noopener">${ico('ext', 'sm')} Google Maps</a>` : ''}</div>
+  </article>`;
+}
+function personRow(p, d) {
+  const where = p.hotelId ? d.hotels.find(h => h.id === p.hotelId)?.name : p.placeId ? d.places.find(x => x.id === p.placeId)?.name : '';
+  const info = [p.role, where].filter(Boolean).join(' · ');
+  return `<div class="person" data-act="editPerson" data-id="${esc(p.id)}" role="button" tabindex="0"><span class="avatar">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${info ? `<p>${esc(info)}</p>` : ''}${p.contact ? `<p>${esc(p.contact)}</p>` : ''}${p.note ? `<p>${esc(p.note)}</p>` : ''}</div></div>`;
+}
+function peopleSection(d) {
+  const others = d.people.filter(p => !p.hotelId);
+  return `<section class="sec"><div class="sec-head"><h2>Menschen</h2><button class="btn sm" data-act="addPerson">${ico('plus', 'sm')} Person</button></div><div class="card">${others.length ? others.map(p => personRow(p, d)).join('') : '<p class="muted" style="margin:0">Kellner, Guides, nette Bekanntschaften – damit dir die Namen nicht entfallen.</p>'}</div></section>`;
+}
+function routeSection(d) {
+  const recHere = rec.active && rec.route.tripId === d.t.id;
+  return `<section class="sec"><div class="sec-head"><h2>Routen</h2></div><div class="card">
+    ${d.routes.length ? `<ul class="rows">${d.routes.map(r => `<li class="click" data-act="routeMenu" data-id="${esc(r.id)}"><span class="dot" style="background:${esc(r.color || ROUTE_COLORS[0])}"></span><div class="grow">${esc(r.name)}<small>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''}${r.source === 'gpx' ? ' · GPX' : ''}${r.active ? ' · wird aufgezeichnet' : ''}</small></div>${ico('route', 'sm')}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Zeichne eure Wege per GPS auf oder importiere GPX-Dateien aus einer Tracking-App.</p>'}
+    <div class="btns">${recHere ? `<button class="btn primary" data-act="stopRec">${ico('stop')} Aufzeichnung beenden</button>` : `<button class="btn primary" data-act="startRec">${ico('rec')} Route aufzeichnen</button>`}<button class="btn" data-act="importGpx">${ico('upload')} GPX importieren</button></div>
+    <p class="hint">Die Aufzeichnung läuft, solange die App geöffnet und der Bildschirm an ist. Für lange Touren mit gesperrtem Handy: mit einer Tracking-App aufzeichnen (z. B. Komoot oder Strava) und die GPX-Datei hier importieren.</p>
+  </div></section>`;
+}
+function expTotals(list, cur = 'EUR') {
+  const by = {};
+  for (const e of list) {
+    const c = e.currency || cur;
+    const g = by[c] ??= { cur: c, sum: 0, cats: {} };
+    g.sum += e.amount || 0;
+    const k = e.cat || 'other';
+    g.cats[k] = (g.cats[k] || 0) + (e.amount || 0);
+  }
+  const arr = Object.values(by).sort((a, b) => (b.cur === cur) - (a.cur === cur) || b.sum - a.sum);
+  return { list: arr, main: arr[0] };
+}
+function expenseSection(d, tot) {
+  const items = [...d.expenses].sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  const shown = ui.expAll ? items : items.slice(0, 5);
+  const m = tot.main;
+  const max = m ? Math.max(1e-9, ...Object.values(m.cats)) : 1;
+  return `<section class="sec"><div class="sec-head"><h2>Ausgaben</h2><button class="btn sm" data-act="addExpense">${ico('plus', 'sm')} Ausgabe</button></div><div class="card">
+  ${m ? `<div class="big-num">${U.money(m.sum, m.cur)}</div>${tot.list.slice(1).map(g => `<p class="muted small" style="margin:4px 0 0">und ${U.money(g.sum, g.cur)}</p>`).join('')}
+    <div class="bars">${Object.entries(m.cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar-row"><span>${esc(EXP_CATS[k] || k)}</span><div class="track"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div><span class="amt">${U.money(v, m.cur, 0)}</span></div>`).join('')}</div>
+    <ul class="rows">${shown.map(e => `<li class="click" data-act="editExpense" data-id="${esc(e.id)}"><div class="grow">${esc(e.title)}<small>${esc([U.fShort(e.date), EXP_CATS[e.cat], e.placeId && d.places.find(p => p.id === e.placeId)?.name].filter(Boolean).join(' · '))}</small></div><span class="amt">${U.money(e.amount, e.currency)}</span></li>`).join('')}</ul>
+    ${items.length > 5 ? `<button class="btn sm ghost" data-act="expAll">${ui.expAll ? 'Weniger anzeigen' : `Alle ${items.length} anzeigen`}</button>` : ''}`
+    : '<p class="muted" style="margin:0">Essen, Mietwagen, Ausflüge – trag Ausgaben mit Betrag und Kategorie ein und sieh, wofür das Geld weg ist.</p>'}
+  </div></section>`;
+}
+function packSection(t) {
+  const items = t.packing || [];
+  const done = items.filter(i => i.done).length;
+  return `<section class="sec"><div class="sec-head"><h2>Packliste & To-dos</h2>${items.length ? `<span class="muted small">${done} von ${items.length} erledigt</span>` : ''}</div><div class="card">
+    ${items.map(it => `<label class="check-row${it.done ? ' done' : ''}"><input type="checkbox" data-pack="${esc(it.id)}"${it.done ? ' checked' : ''}><span>${esc(it.text)}</span><button class="icon-btn" data-act="delPack" data-id="${esc(it.id)}" aria-label="Eintrag entfernen">${ico('close', 'sm')}</button></label>`).join('')}
+    <form class="add-row" data-form="pack"><input id="packText" placeholder="z. B. Sonnencreme, Adapter, Online-Check-in" aria-label="Neuer Eintrag" autocomplete="off"><button class="btn sea" type="submit" aria-label="Hinzufügen">${ico('plus')}</button></form>
+  </div></section>`;
+}
+
+// Karte
+VIEWS.map = d => {
+  const recHere = rec.active && rec.route.tripId === d.t.id;
+  return {
+    html: `<div id="tripmap" class="trip-map"></div><div class="map-tools">${recHere ? `<button class="btn" data-act="stopRec">${ico('stop')} Stopp</button>` : `<button class="btn" data-act="startRec">${ico('rec')} Aufzeichnen</button>`}<button class="btn" data-act="mapLocate">${ico('locate')} Mein Standort</button></div><div class="map-hint" id="mapHint">Tippe auf die Karte, um einen Ort zu speichern</div>`,
+    after: () => { buildTripMap(d); setTimeout(() => $('#mapHint')?.remove(), 5000); }
+  };
+};
+function placePopup(p) {
+  return `<b>${esc(p.name)}</b><br><span class="muted">${esc((CATS[p.cat] || CATS.other).label)}${p.status === 'wish' ? ' · Wunschliste' : ''}</span>${p.rating ? '<br>' + stars(p.rating) : ''}<br><button class="btn sm sea" data-act="place" data-id="${esc(p.id)}">Details</button>`;
+}
+function buildTripMap(d) {
+  const el = $('#tripmap');
+  if (!el) return;
+  const m = makeMap(el, { center: d.t.center || [28.4, -14.0], zoom: d.t.center ? 10 : 3 });
+  maps.push(m); tripMap = m;
+  const g = { Orte: L.featureGroup(), Unterkunft: L.featureGroup(), Routen: L.featureGroup(), Fotos: L.featureGroup() };
+  for (const p of d.places) if (p.lat != null) L.marker([p.lat, p.lng], { icon: pinIcon(p.cat, { wish: p.status === 'wish' }), title: p.name }).bindPopup(placePopup(p)).addTo(g.Orte);
+  for (const h of d.hotels) if (h.lat != null) L.marker([h.lat, h.lng], { icon: pinIcon(null, { hotel: true }), zIndexOffset: 500, title: h.name }).bindPopup(`<b>${esc(h.name)}</b>${h.room ? `<br>Zimmer ${esc(h.room)}` : ''}${h.address ? `<br><span class="muted">${esc(h.address)}</span>` : ''}`).addTo(g.Unterkunft);
+  const lines = {};
+  for (const r of d.routes) if (r.points?.length > 1) lines[r.id] = L.polyline(r.points.map(p => [p[0], p[1]]), { color: r.color || ROUTE_COLORS[0], weight: 5, opacity: .85 }).bindPopup(`<b>${esc(r.name)}</b><br>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}`).addTo(g.Routen);
+  const geoPhotos = d.photos.filter(p => p.lat != null);
+  for (const p of geoPhotos) L.marker([p.lat, p.lng], { icon: photoIcon(purl(p)) }).on('click', () => openLightbox(geoPhotos, p.id)).addTo(g.Fotos);
+  for (const [k, grp] of Object.entries(g)) { grp.addTo(m); m._rjLayers.addOverlay(grp, k); }
+  if (rec.active && rec.route.tripId === d.t.id) {
+    const live = L.polyline(rec.route.points.map(p => [p[0], p[1]]), { color: '#c62828', weight: 5, dashArray: '2 9' }).addTo(m);
+    rec.onPoint = pt => live.addLatLng([pt[0], pt[1]]);
+  }
+  const all = L.featureGroup(Object.values(g)).getBounds();
+  if (ui.focus) { m.setView(ui.focus, 17); ui.focus = null; }
+  else if (ui.focusRoute && lines[ui.focusRoute]) { m.fitBounds(lines[ui.focusRoute].getBounds(), { padding: [30, 30] }); lines[ui.focusRoute].openPopup(); ui.focusRoute = null; }
+  else if (all.isValid()) m.fitBounds(all, { padding: [50, 50], maxZoom: 15 });
+  m.on('click', e => {
+    const { lat, lng } = e.latlng;
+    L.popup().setLatLng(e.latlng).setContent(`<b>Neuer Ort</b><br><span class="muted">${U.fCoord(lat, lng)}</span><br><button class="btn sm primary" data-act="placeHere" data-lat="${lat}" data-lng="${lng}">${ico('pin', 'sm')} Hier speichern</button>`).openOn(m);
+  });
+}
+
+// Orte
+VIEWS.places = d => ({
+  html: `<div class="wrap"><div class="search">${ico('search')}<input id="placeQ" type="search" placeholder="Orte durchsuchen" value="${esc(ui.placeQuery)}" aria-label="Orte durchsuchen" autocomplete="off"></div><div class="filters" id="placeFilters"></div><div id="placeList"></div></div>`,
+  fab: `<button class="fab" data-act="addPlace">${ico('plus')}<span>Ort</span></button>`,
+  after: () => { drawPlaces(); $('#placeQ').addEventListener('input', e => { ui.placeQuery = e.target.value; drawPlaces(); }); }
+});
+function drawPlaces() {
+  const d = D;
+  const cats = Object.keys(CATS).filter(c => d.places.some(p => p.cat === c));
+  const chips = [['all', 'Alle'], ['visited', 'Waren wir'], ['wish', 'Wunschliste'], ['fav', 'Favoriten'], ...cats.map(c => [c, CATS[c].label])];
+  $('#placeFilters').innerHTML = d.places.length ? chips.map(([k, l]) => `<button class="chip${ui.placeFilter === k ? ' on' : ''}" data-act="placeFilter" data-f="${k}">${esc(l)}</button>`).join('') : '';
+  const q = ui.placeQuery.trim().toLowerCase();
+  const f = ui.placeFilter;
+  const list = d.places.filter(p => (f === 'all' || (f === 'visited' && p.status !== 'wish') || (f === 'wish' && p.status === 'wish') || (f === 'fav' && p.fav) || p.cat === f)
+    && (!q || [p.name, p.notes, p.prices, p.address].some(x => (x || '').toLowerCase().includes(q))))
+    .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
+  $('#placeList').innerHTML = list.length ? list.map(p => {
+    const c = CATS[p.cat] || CATS.other;
+    const ph = d.photos.find(x => x.placeId === p.id);
+    return `<article class="place" data-act="place" data-id="${esc(p.id)}" role="button" tabindex="0"><span class="cat-ico${p.status === 'wish' ? ' wish' : ''}" style="--c:${c.color}">${ico(CATS[p.cat] ? p.cat : 'other')}</span><div><h3>${p.fav ? `<span class="fav">${ico('heart', 'sm fill')}</span> ` : ''}${esc(p.name)}</h3><p>${esc([c.label, p.date && U.fShort(p.date), p.status === 'wish' && 'Wunschliste'].filter(Boolean).join(' · '))}</p>${p.rating ? stars(p.rating) : ''}${p.prices ? `<p>${esc(p.prices)}</p>` : ''}</div>${ph ? `<img class="ph" src="${purl(ph)}" alt="">` : ''}</article>`;
+  }).join('') : d.places.length ? '<p class="empty">Keine Orte für diesen Filter.</p>'
+    : `<div class="empty">${ico('pin')}<h2>Eure Lieblingsorte</h2><p>Restaurants, Strände, Aussichtspunkte – mit Bewertung, Preisen, Notizen und Fotos. Orte, die ihr noch besuchen wollt, kommen auf die Wunschliste.</p><button class="btn primary" data-act="addPlace">${ico('plus')} Ersten Ort speichern</button></div>`;
+}
+
+// Tagebuch
+VIEWS.journal = d => {
+  const es = [...d.entries].sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.createdAt - b.createdAt);
+  let html = '', last = null;
+  for (const e of es) {
+    if (e.date !== last) { html += dayHead(d.t, e.date); last = e.date; }
+    const ph = d.photos.filter(p => p.entryId === e.id);
+    const cm = e.comments || [];
+    html += `<article class="card entry">${e.title ? `<h3>${esc(e.title)}</h3>` : ''}
+      ${e.mood || e.weather ? `<div class="meta">${e.mood ? `<span class="chip">${ico('heart', 'sm')} ${esc(MOODS[e.mood])}</span>` : ''}${e.weather ? `<span class="chip">${esc(e.weather)}</span>` : ''}</div>` : ''}
+      ${e.text ? `<div class="text">${esc(e.text)}</div>` : ''}
+      ${ph.length ? `<div class="grid">${ph.map(p => `<button data-act="lb" data-scope="entry" data-sid="${esc(e.id)}" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt=""></button>`).join('')}</div>` : ''}
+      ${cm.map(c => `<div class="comment"><p>${esc(c.text)}</p><small>${esc(U.fStamp(c.at))}</small></div>`).join('')}
+      <div class="entry-foot"><button class="btn sm" data-act="editEntry" data-id="${esc(e.id)}">${ico('edit', 'sm')} Bearbeiten</button><button class="btn sm" data-act="comments" data-store="entries" data-id="${esc(e.id)}">${ico('chat', 'sm')} Kommentieren</button></div></article>`;
+  }
+  return {
+    html: `<div class="wrap">${html || `<div class="empty">${ico('book')}<h2>Euer Reisetagebuch</h2><p>Haltet fest, was ihr erlebt habt – mit Text, Stimmung, Wetter und Fotos. Jeder Eintrag landet beim passenden Reisetag.</p><button class="btn primary" data-act="addEntry">${ico('plus')} Ersten Eintrag schreiben</button></div>`}</div>`,
+    fab: `<button class="fab" data-act="addEntry">${ico('plus')}<span>Eintrag</span></button>`
+  };
+};
+
+// Fotos
+VIEWS.photos = d => {
+  const groups = [];
+  for (const p of d.photos) {
+    const k = U.dateStr(new Date(p.takenAt || p.createdAt));
+    if (groups.at(-1)?.[0] !== k) groups.push([k, []]);
+    groups.at(-1)[1].push(p);
+  }
+  const html = groups.map(([date, ps]) => dayHead(d.t, date) + `<div class="grid photo-grid">${ps.map(p => `<button data-act="lb" data-scope="trip" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt="${esc(p.caption || '')}">${p.lat != null ? `<span class="geo">${ico('pin')}</span>` : ''}</button>`).join('')}</div>`).join('');
+  return {
+    html: `<div class="wrap">${html ? `<p class="muted small" style="margin:16px 0 0">${plural(d.photos.length, 'Foto', 'Fotos')} · ${d.photos.filter(p => p.lat != null).length} davon mit Standort auf der Karte</p>${html}` : `<div class="empty">${ico('image')}<h2>Eure Fotos</h2><p>Füge Fotos hinzu – sie werden nach Tagen sortiert. Fotos mit Standort erscheinen automatisch auf der Karte.</p><button class="btn primary" data-act="addPhotos">${ico('camera')} Fotos hinzufügen</button></div>`}</div>`,
+    fab: `<button class="fab" data-act="addPhotos">${ico('camera')}<span>Fotos</span></button>`
+  };
+};
+
+// ---------- Detailansichten ----------
+function commentsHtml(store, o) {
+  const list = o.comments || [];
+  return `<div class="comments" data-comments="${store}:${esc(o.id)}"><h4 class="sub">Kommentare${list.length ? ` (${list.length})` : ''}</h4>
+    ${list.map(c => `<div class="comment"><p>${esc(c.text)}</p><small>${esc(U.fStamp(c.at))}<button data-act="delComment" data-store="${store}" data-id="${esc(o.id)}" data-c="${esc(c.id)}" aria-label="Kommentar löschen">${ico('trash', 'sm')}</button></small></div>`).join('')}
+    <div class="comment-add"><textarea id="cmt-${esc(o.id)}" rows="2" placeholder="Kommentar schreiben …" aria-label="Kommentar"></textarea><button class="btn sea" data-act="addComment" data-store="${store}" data-id="${esc(o.id)}" aria-label="Kommentar speichern">${ico('check')}</button></div></div>`;
+}
+async function openComments(store, id, after) {
+  const o = await db.get(store, id);
+  if (!o) return;
+  const title = store === 'photos' ? 'Foto' : store === 'entries' ? (o.title || U.fWeek(o.date)) : o.name;
+  openSheet(`${head(title)}<div class="sheet-body">${store === 'photos' ? `<img src="${purl(o)}" alt="" style="max-height:200px;border-radius:12px">` : ''}${commentsHtml(store, o)}</div>`, { onClose: () => { refresh(); after?.(); } });
+  setTimeout(() => document.getElementById('cmt-' + id)?.focus(), 300);
+}
+
+async function openPlace(id) {
+  const p = await db.get('places', id);
+  if (!p) return;
+  const photos = (await db.byTrip('photos', p.tripId)).filter(x => x.placeId === p.id).sort((a, b) => a.takenAt - b.takenAt);
+  const people = D ? D.people.filter(x => x.placeId === p.id) : [];
+  const c = CATS[p.cat] || CATS.other;
+  const s = openSheet(`${head(p.name)}<div class="sheet-body detail">
+    ${p.lat != null ? '<div class="detail-map" id="pmap"></div>' : ''}
+    <div class="meta"><span class="chip" style="background:${c.color};color:#fff">${ico(CATS[p.cat] ? p.cat : 'other', 'sm')} ${esc(c.label)}</span>${p.status === 'wish' ? '<span class="chip">Wunschliste</span>' : ''}${p.fav ? `<span class="chip">${ico('heart', 'sm fill')} Favorit</span>` : ''}${p.date ? `<span class="chip">${ico('cal', 'sm')} ${esc(U.fWeek(p.date))}</span>` : ''}</div>
+    ${p.rating ? stars(p.rating) : ''}
+    ${p.prices ? `<h4 class="sub">Preise</h4><p>${esc(p.prices)}</p>` : ''}
+    ${p.address ? `<h4 class="sub">Adresse</h4><p>${esc(p.address)}</p>` : ''}
+    ${p.notes ? `<h4 class="sub">Notizen</h4><p class="notes">${esc(p.notes)}</p>` : ''}
+    ${people.length ? `<h4 class="sub">Menschen</h4>${people.map(x => personRow(x, D)).join('')}` : ''}
+    <h4 class="sub">Fotos</h4>
+    <div class="strip">${photos.map(ph => `<button data-act="lb" data-scope="place" data-sid="${esc(p.id)}" data-id="${esc(ph.id)}" aria-label="Foto öffnen"><img src="${purl(ph)}" alt=""></button>`).join('')}<button class="pick" data-act="addPlacePhotos" data-id="${esc(p.id)}" aria-label="Fotos hinzufügen">${ico('camera')}</button></div>
+    <div class="btns">${p.lat != null ? `<button class="btn sm" data-act="showOnMap" data-lat="${p.lat}" data-lng="${p.lng}">${ico('map', 'sm')} Auf der Karte</button><a class="btn sm" href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">${ico('ext', 'sm')} Google Maps</a>` : ''}${/^https?:\/\//.test(p.link || '') ? `<a class="btn sm" href="${esc(p.link)}" target="_blank" rel="noopener">${ico('link', 'sm')} Link</a>` : ''}</div>
+    ${commentsHtml('places', p)}
+  </div><div class="sheet-foot"><button class="btn ghost danger" data-act="delPlace" data-id="${esc(p.id)}">${ico('trash')} Löschen</button><button class="btn sea" data-act="editPlace" data-id="${esc(p.id)}">${ico('edit')} Bearbeiten</button></div>`, { onClose: refresh });
+  s.placeId = p.id;
+  if (p.lat != null) {
+    const m = makeMap($('#pmap', s.el), { center: [p.lat, p.lng], zoom: 15, layers: false });
+    L.marker([p.lat, p.lng], { icon: pinIcon(p.cat, { wish: p.status === 'wish' }) }).addTo(m);
+    s.maps.push(m);
+    fixSize(m);
+  }
+}
+
+// ---------- Foto-Ansicht ----------
+function openLightbox(list, id) {
+  closeLightbox();
+  if (!list.length) return;
+  const pname = pid => D?.places.find(p => p.id === pid)?.name;
+  const el = document.createElement('div');
+  el.className = 'lb'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Fotos'); el.tabIndex = -1;
+  el.innerHTML = `<div class="lb-top"><button class="icon-btn" data-act="lbClose" aria-label="Schließen">${ico('close')}</button><span id="lbN"></span><button class="icon-btn" data-act="lbComments" aria-label="Kommentare">${ico('chat')}</button><button class="icon-btn" data-act="lbEdit" aria-label="Foto bearbeiten">${ico('edit')}</button></div>
+  <div class="lb-track">${list.map(p => `<figure class="lb-slide" style="margin:0"><div class="img"><img src="${purl(p, true)}" alt="${esc(p.caption || '')}" loading="lazy"></div><figcaption class="lb-cap">${p.caption ? `<p>${esc(p.caption)}</p>` : ''}<small>${esc([U.fStamp(p.takenAt), pname(p.placeId), p.comments?.length && plural(p.comments.length, 'Kommentar', 'Kommentare')].filter(Boolean).join(' · '))}${p.lat != null ? ` · <a href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">Aufnahmeort</a>` : ''}</small><div class="btns"><button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbCover">Als Titelbild</button><button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbDelete">${ico('trash', 'sm')} Löschen</button></div></figcaption></figure>`).join('')}</div>`;
+  document.body.append(el);
+  document.body.style.overflow = 'hidden';
+  const track = el.querySelector('.lb-track');
+  LB = { el, list, track, i: Math.max(0, list.findIndex(p => p.id === id)) };
+  const upd = () => { LB.i = Math.min(list.length - 1, Math.round(track.scrollLeft / Math.max(1, track.clientWidth))); el.querySelector('#lbN').textContent = `${LB.i + 1} / ${list.length}`; };
+  track.addEventListener('scroll', upd, { passive: true });
+  const start = LB.i;
+  requestAnimationFrame(() => { track.scrollTo({ left: start * track.clientWidth, behavior: 'auto' }); LB.i = start; el.querySelector('#lbN').textContent = `${start + 1} / ${list.length}`; el.focus(); });
+}
+function closeLightbox() { if (!LB) return; LB.el.remove(); LB = null; if (!sheets.length) document.body.style.overflow = ''; }
+const lbPhoto = () => LB?.list[LB.i];
+async function reopenLb(id) {
+  if (!LB) return;
+  const list = (await Promise.all(LB.list.map(p => db.get('photos', p.id)))).filter(Boolean);
+  openLightbox(list, id);
+}
+function lbMove(dir) { if (!LB) return; const i = Math.max(0, Math.min(LB.list.length - 1, LB.i + dir)); LB.track.scrollTo({ left: i * LB.track.clientWidth, behavior: 'smooth' }); }
+
+// ---------- Formulare ----------
+const flat = fields => fields.flatMap(f => f.type === 'row' ? f.fields : [f]);
+function fieldHtml(f, vals) {
+  if (f.type === 'row') return `<div class="fld-row">${f.fields.map(x => fieldHtml(x, vals)).join('')}</div>`;
+  const v = vals[f.k] ?? f.def ?? '';
+  const id = 'f_' + f.k;
+  const lab = `<label for="${id}">${esc(f.label)}${f.req ? ' *' : ''}</label>`;
+  const hint = f.hint ? `<p class="hint">${esc(f.hint)}</p>` : '';
+  switch (f.type) {
+    case 'textarea': return `<div class="fld">${lab}<textarea id="${id}" rows="${f.rows || 4}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>${hint}</div>`;
+    case 'select': return `<div class="fld">${lab}<select id="${id}">${f.opts.map(([a, b]) => `<option value="${esc(a)}"${String(a) === String(v) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>${hint}</div>`;
+    case 'check': return `<label class="fld check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}><span>${esc(f.label)}</span></label>`;
+    case 'rating': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="rating" id="${id}">${[1, 2, 3, 4, 5].map(n => `<input type="radio" name="${id}" id="${id}${n}" value="${n}"${+v === n ? ' checked' : ''}><label for="${id}${n}" class="${n <= +v ? 'on' : ''}" aria-label="${n} von 5 Sternen">${ico('star')}</label>`).join('')}</div><p class="hint">Nochmal tippen entfernt die Bewertung.</p></div>`;
+    case 'decimal': return `<div class="fld">${lab}<input id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${esc(v === '' || v == null ? '' : String(v).replace('.', ','))}" placeholder="${esc(f.ph || '')}"></div>`;
+    case 'location': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="loc">
+      <div class="loc-search"><input id="locQ" type="search" enterkeyhint="search" placeholder="Ort oder Adresse suchen" aria-label="Ort oder Adresse suchen" autocomplete="off"><button type="button" class="btn sea sm" data-act="locSearch" aria-label="Suchen">${ico('search', 'sm')}</button></div>
+      <div class="loc-res" id="locRes"></div>
+      <div class="loc-map" id="locMap"></div>
+      <div class="loc-row"><span id="locTxt">Tippe auf die Karte oder suche oben</span><button type="button" class="btn sm" data-act="locMe">${ico('locate', 'sm')} Mein Standort</button><button type="button" class="btn sm ghost" data-act="locClear" aria-label="Ort entfernen">${ico('close', 'sm')}</button></div>
+      <div class="loc-link"><input id="locLink" type="text" inputmode="url" autocomplete="off" placeholder="… oder Google-Maps-Link / Koordinaten einfügen" aria-label="Google-Maps-Link oder Koordinaten"></div>
+    </div>${hint}</div>`;
+    case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="image/*"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
+    case 'hint': return `<p class="hint" style="margin:-6px 0 16px">${esc(f.label)}</p>`;
+    default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}>${hint}</div>`;
+  }
+}
+function collect(form, fields) {
+  const out = {};
+  for (const f of flat(fields)) {
+    if (f.type === 'hint') continue;
+    const el = form.querySelector('#f_' + f.k);
+    if (f.type === 'check') out[f.k] = el.checked;
+    else if (f.type === 'rating') out[f.k] = +(form.querySelector(`input[name="f_${f.k}"]:checked`)?.value || 0);
+    else if (f.type === 'location') out[f.k] = FORM.loc;
+    else if (f.type === 'photos') out[f.k] = { drop: $$(`#ph_${f.k} .t.gone:not(.new)`, form).map(x => x.dataset.pid), add: (FORM.files[f.k] || []).map(x => x.file) };
+    else if (f.type === 'decimal') { const s = el.value.trim().replace(/\s/g, ''); out[f.k] = s === '' ? null : parseFloat(s.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s); }
+    else out[f.k] = el.value.trim();
+  }
+  return out;
+}
+function formSheet({ title, fields, values = {}, onSave, onDelete, delAsk, delLabel = 'Löschen', onPick, onReverse, center, pin }) {
+  const s = openSheet(`<form novalidate>${head(title)}<div class="sheet-body"><p class="form-err" id="formErr" role="alert"></p>${fields.map(f => fieldHtml(f, values)).join('')}</div><div class="sheet-foot">${onDelete ? `<button type="button" class="btn ghost danger" data-del>${ico('trash')} ${esc(delLabel)}</button>` : ''}<button type="submit" class="btn primary">Speichern</button></div></form>`);
+  const form = s.el.querySelector('form');
+  const ctx = FORM = { s, loc: null, files: {}, onPick, onReverse, pin, map: null, marker: null, results: [] };
+  s.onClose = () => { if (FORM === ctx) FORM = null; };
+  const lf = flat(fields).find(f => f.type === 'location');
+  if (lf) initLoc(s, values[lf.k], center);
+  for (const r of $$('.rating', form)) {
+    const paint = () => { const v = +(r.querySelector('input:checked')?.value || 0); $$('label', r).forEach((l, i) => l.classList.toggle('on', i < v)); };
+    r.addEventListener('click', e => { const lab = e.target.closest('label'); if (!lab) return; const inp = document.getElementById(lab.htmlFor); if (inp.checked) { e.preventDefault(); inp.checked = false; paint(); } });
+    r.addEventListener('change', paint);
+  }
+  for (const f of flat(fields).filter(f => f.type === 'photos')) {
+    form.querySelector('#f_' + f.k).addEventListener('change', e => {
+      const box = form.querySelector('#ph_' + f.k);
+      const list = ctx.files[f.k] ??= [];
+      if (f.single) { list.length = 0; $$('.t.new', box).forEach(x => x.remove()); $$('.t', box).forEach(x => x.classList.add('gone')); }
+      for (const file of e.target.files) {
+        const key = U.uid();
+        list.push({ key, file });
+        const url = URL.createObjectURL(file);
+        box.querySelector('.pick').insertAdjacentHTML('beforebegin', `<div class="t new" data-key="${key}"><img src="${url}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`);
+      }
+      e.target.value = '';
+    });
+  }
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const vals = collect(form, fields);
+    let bad = null;
+    for (const f of flat(fields)) {
+      if (!f.req) continue;
+      const empty = vals[f.k] == null || vals[f.k] === '' || Number.isNaN(vals[f.k]);
+      form.querySelector('#f_' + f.k)?.closest('.fld')?.classList.toggle('err', empty);
+      if (empty && !bad) bad = f;
+    }
+    const err = form.querySelector('#formErr');
+    if (bad) { err.textContent = `Bitte „${bad.label}“ ausfüllen.`; form.querySelector('#f_' + bad.k)?.focus(); return; }
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true; btn.textContent = 'Speichert …';
+    try { await onSave(vals); closeSheet(s); refresh(); }
+    catch (x) { console.error(x); err.textContent = x.message || 'Speichern fehlgeschlagen'; btn.disabled = false; btn.textContent = 'Speichern'; s.el.querySelector('.sheet-body').scrollTop = 0; }
+  });
+  form.querySelector('[data-del]')?.addEventListener('click', async () => {
+    if (await ask(delAsk || 'Wirklich löschen?')) { await onDelete(); closeSheet(s); refresh(); }
+  });
+  if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => form.querySelector('.sheet-body input:not([type=search]):not([type=file]), .sheet-body textarea')?.focus(), 280);
+  return s;
+}
+
+// Ortsauswahl im Formular
+function initLoc(s, v, center) {
+  const el = $('#locMap', s.el);
+  const c = center || D?.t.center;
+  const m = makeMap(el, { center: v ? [v.lat, v.lng] : c || [30, 0], zoom: v ? 15 : c ? 10 : 2, layers: false });
+  s.maps.push(m);
+  FORM.map = m;
+  if (v) setLoc(v.lat, v.lng);
+  m.on('click', e => setLoc(e.latlng.lat, e.latlng.lng, false, true));
+  fixSize(m);
+  $('#locLink', s.el).addEventListener('input', e => {
+    const val = e.target.value;
+    const p = U.parseLocation(val);
+    if (p) { setLoc(p[0], p[1], true, true); toast('Standort aus dem Link übernommen'); }
+    else if (/goo\.gl|maps\.app/.test(val)) toast('Kurzlinks kann die App nicht lesen – öffne den Link im Browser und kopiere die lange Adresse.', 5000);
+  });
+  $('#locQ', s.el).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); A.locSearch(); } });
+}
+function setLoc(lat, lng, fly, reverse) {
+  if (!FORM?.map) return;
+  FORM.loc = { lat, lng };
+  if (FORM.marker) FORM.marker.setLatLng([lat, lng]);
+  else FORM.marker = L.marker([lat, lng], { icon: pinIcon(FORM.pin || 'other', { hotel: FORM.pin === 'hotel' }), draggable: true }).addTo(FORM.map)
+    .on('dragend', e => { const p = e.target.getLatLng(); setLoc(p.lat, p.lng, false, true); });
+  if (fly) FORM.map.setView([lat, lng], Math.max(FORM.map.getZoom(), 15));
+  const t = $('#locTxt', FORM.s.el); if (t) t.textContent = U.fCoord(lat, lng);
+  if (reverse && FORM.onReverse) { const ctx = FORM; U.reverseGeocode(lat, lng).then(r => { if (r && FORM === ctx) ctx.onReverse(r); }); }
+}
+
+const placeOpts = () => [['', '—'], ...(D?.places || []).map(p => [p.id, p.name])];
+
+function tripForm(t) {
+  const cover = t?.coverId && D?.photos.find(p => p.id === t.coverId);
+  formSheet({
+    title: t ? 'Reise bearbeiten' : 'Neue Reise',
+    fields: [
+      { k: 'title', label: 'Name der Reise', req: true, ph: 'z. B. Fuerteventura' },
+      { k: 'destination', label: 'Reiseziel', ph: 'Insel, Stadt oder Region' },
+      { type: 'row', fields: [{ k: 'start', label: 'Von', type: 'date', req: true }, { k: 'end', label: 'Bis', type: 'date', req: true }] },
+      { k: 'startTime', label: 'Abflug / Start um (für den Countdown, optional)', type: 'time' },
+      { k: 'countdown', label: 'Countdown bis zur Abreise anzeigen', type: 'check', def: true },
+      { k: 'loc', label: 'Wo auf der Karte?', type: 'location', hint: 'Damit die Karten dieser Reise gleich am richtigen Ort starten.' },
+      { type: 'row', fields: [{ k: 'companions', label: 'Mitreisende', ph: 'Wer ist dabei?' }, { k: 'currency', label: 'Währung vor Ort', type: 'select', opts: CURRENCIES.map(c => [c, c]), def: 'EUR' }] },
+      { k: 'cover', label: 'Titelbild', type: 'photos', single: true },
+      { k: 'notes', label: 'Notizen', type: 'textarea', ph: 'Flugdaten, Mietwagen, Ideen …' }
+    ],
+    values: t ? { ...t, loc: t.center ? { lat: t.center[0], lng: t.center[1] } : null, cover: cover ? [cover] : [] } : { countdown: true },
+    center: t?.center,
+    pin: 'sight',
+    onPick: x => { fill('#f_destination', x.label.split(',').slice(0, 2).join(',').trim()); fill('#f_title', x.name); },
+    onSave: async v => {
+      if (v.end < v.start) throw new Error('Das Enddatum liegt vor dem Startdatum.');
+      const o = t ? { ...t } : { id: U.uid(), packing: [] };
+      Object.assign(o, { title: v.title, destination: v.destination, start: v.start, end: v.end, startTime: v.startTime, countdown: v.countdown, companions: v.companions, currency: v.currency, notes: v.notes, center: v.loc ? [v.loc.lat, v.loc.lng] : null });
+      if (v.cover.drop.includes(o.coverId)) o.coverId = null;
+      await db.put('trips', o);
+      if (v.cover.add.length) { const ids = await addPhotos(v.cover.add, o.id); if (ids[0]) { o.coverId = ids[0]; await db.put('trips', o); } }
+      persistOnce();
+      if (!t) location.hash = `#/trip/${o.id}`;
+    },
+    onDelete: t ? async () => { await db.deleteTrip(t.id); location.hash = ''; } : null,
+    delLabel: 'Reise löschen',
+    delAsk: t ? `„${t.title}“ mit allen Orten, Fotos, Routen und Einträgen endgültig löschen?` : ''
+  });
+}
+
+function hotelForm(h) {
+  formSheet({
+    title: h ? 'Unterkunft bearbeiten' : 'Unterkunft hinterlegen',
+    fields: [
+      { k: 'name', label: 'Name', req: true, ph: 'Hotel, Apartment, Finca …' },
+      { k: 'loc', label: 'Lage', type: 'location' },
+      { k: 'address', label: 'Adresse' },
+      { type: 'row', fields: [{ k: 'checkIn', label: 'Check-in', type: 'date' }, { k: 'checkInTime', label: 'ab Uhrzeit', type: 'time' }] },
+      { type: 'row', fields: [{ k: 'checkOut', label: 'Check-out', type: 'date' }, { k: 'checkOutTime', label: 'bis Uhrzeit', type: 'time' }] },
+      { type: 'row', fields: [{ k: 'room', label: 'Zimmernummer', ph: 'z. B. 214' }, { k: 'booking', label: 'Buchungsnummer' }] },
+      { type: 'row', fields: [{ k: 'phone', label: 'Telefon', type: 'tel' }, { k: 'wifi', label: 'WLAN / Passwort' }] },
+      { k: 'website', label: 'Website', type: 'url', ph: 'https://' },
+      { k: 'rating', label: 'Bewertung', type: 'rating' },
+      { k: 'notes', label: 'Notizen', type: 'textarea', ph: 'Frühstückszeiten, Pool, Handtuchkarte, Tipps …' },
+      { k: 'staffHint', type: 'hint', label: 'Personal mit Namen trägst du nach dem Speichern direkt an der Unterkunft ein.' }
+    ],
+    values: h ? { ...h, loc: ll(h) } : { checkIn: D.t.start, checkOut: D.t.end },
+    pin: 'hotel',
+    onPick: x => { fill('#f_name', x.name); fill('#f_address', x.label); },
+    onReverse: r => fill('#f_address', r.label),
+    onSave: async v => {
+      const { loc, ...rest } = v;
+      const o = h ? { ...h } : { id: U.uid(), tripId: D.t.id };
+      Object.assign(o, rest, { lat: loc?.lat ?? null, lng: loc?.lng ?? null });
+      await db.put('hotels', o); persistOnce();
+    },
+    onDelete: h ? async () => { await db.del('hotels', h.id); for (const p of D.people.filter(p => p.hotelId === h.id)) { delete p.hotelId; await db.put('people', p); } } : null,
+    delLabel: 'Entfernen', delAsk: 'Diese Unterkunft entfernen? Eingetragene Personen bleiben unter „Menschen“ erhalten.'
+  });
+}
+
+function personForm(p, hotelId) {
+  formSheet({
+    title: p ? 'Person bearbeiten' : 'Person hinzufügen',
+    fields: [
+      { k: 'name', label: 'Name', req: true },
+      { k: 'role', label: 'Wer ist das?', ph: 'z. B. Rezeption, Kellner, Tauchlehrerin' },
+      { k: 'where', label: 'Wo kennengelernt?', type: 'select', opts: [['', '—'], ...D.hotels.map(h => ['h:' + h.id, h.name]), ...D.places.map(x => ['p:' + x.id, x.name])] },
+      { k: 'contact', label: 'Kontakt (optional)', ph: 'Instagram, Telefon, E-Mail' },
+      { k: 'note', label: 'Notiz', type: 'textarea', rows: 3, ph: 'Woran du dich erinnern möchtest' }
+    ],
+    values: p ? { ...p, where: p.hotelId ? 'h:' + p.hotelId : p.placeId ? 'p:' + p.placeId : '' } : { where: hotelId ? 'h:' + hotelId : '' },
+    onSave: async v => {
+      const o = p ? { ...p } : { id: U.uid(), tripId: D.t.id };
+      const { where, ...rest } = v;
+      Object.assign(o, rest);
+      delete o.hotelId; delete o.placeId;
+      if (where.startsWith('h:')) o.hotelId = where.slice(2);
+      if (where.startsWith('p:')) o.placeId = where.slice(2);
+      await db.put('people', o);
+    },
+    onDelete: p ? () => db.del('people', p.id) : null, delAsk: p ? `${p.name} entfernen?` : ''
+  });
+}
+
+function placeForm(p, preset = {}) {
+  const photos = p ? D.photos.filter(x => x.placeId === p.id) : [];
+  formSheet({
+    title: p ? 'Ort bearbeiten' : 'Neuer Ort',
+    fields: [
+      { k: 'name', label: 'Name', req: true, ph: 'z. B. Strandbar, Restaurant, Düne' },
+      { type: 'row', fields: [{ k: 'cat', label: 'Kategorie', type: 'select', opts: Object.entries(CATS).map(([k, v]) => [k, v.label]), def: 'food' }, { k: 'status', label: 'Status', type: 'select', opts: [['visited', 'Waren wir'], ['wish', 'Wollen wir hin']], def: 'visited' }] },
+      { k: 'loc', label: 'Ort auf der Karte', type: 'location' },
+      { type: 'row', fields: [{ k: 'date', label: 'Datum', type: 'date' }, { k: 'fav', label: 'Favorit', type: 'check' }] },
+      { k: 'rating', label: 'Bewertung', type: 'rating' },
+      { k: 'prices', label: 'Preise', ph: 'z. B. Paella 16 €, Cocktail 8 €' },
+      { k: 'address', label: 'Adresse' },
+      { k: 'link', label: 'Link', type: 'url', ph: 'Website, Speisekarte …' },
+      { k: 'notes', label: 'Notizen', type: 'textarea', ph: 'Was war besonders? Was sollte man bestellen?' },
+      { k: 'photos', label: 'Fotos', type: 'photos', hint: p ? 'Entfernte Fotos bleiben in der Fotogalerie der Reise.' : '' }
+    ],
+    values: p ? { ...p, loc: ll(p), photos } : { date: defDate(), ...preset },
+    pin: p?.cat || 'food',
+    onPick: x => { fill('#f_name', x.name); fill('#f_address', x.label); },
+    onReverse: r => fill('#f_address', r.label),
+    onSave: async v => {
+      const { loc, photos: ph, ...rest } = v;
+      const o = p ? { ...p } : { id: U.uid(), tripId: D.t.id, comments: [] };
+      Object.assign(o, rest, { lat: loc?.lat ?? null, lng: loc?.lng ?? null });
+      await db.put('places', o);
+      await applyPhotos(ph, { placeId: o.id });
+      persistOnce();
+    },
+    onDelete: p ? () => deletePlace(p.id) : null, delAsk: 'Diesen Ort löschen? Fotos bleiben in der Galerie.'
+  });
+}
+async function deletePlace(id) {
+  for (const s of ['photos', 'people', 'expenses']) for (const o of await db.byTrip(s, D.t.id)) if (o.placeId === id) { delete o.placeId; await db.put(s, o); }
+  await db.del('places', id);
+}
+async function applyPhotos(val, link) {
+  const [k, id] = Object.entries(link)[0];
+  for (const pid of val.drop) { const ph = await db.get('photos', pid); if (ph && ph[k] === id) { delete ph[k]; await db.put('photos', ph); } }
+  if (val.add.length) await addPhotos(val.add, D.t.id, link);
+}
+
+function entryForm(e) {
+  const photos = e ? D.photos.filter(x => x.entryId === e.id) : [];
+  formSheet({
+    title: e ? 'Eintrag bearbeiten' : 'Neuer Tagebucheintrag',
+    fields: [
+      { k: 'date', label: 'Tag', type: 'date', req: true },
+      { k: 'title', label: 'Überschrift', ph: 'z. B. Dünen von Corralejo' },
+      { k: 'text', label: 'Was habt ihr erlebt?', type: 'textarea', rows: 8 },
+      { type: 'row', fields: [{ k: 'mood', label: 'Stimmung', type: 'select', opts: MOODS.map((m, i) => [i || '', m || '—']) }, { k: 'weather', label: 'Wetter', ph: 'z. B. 23 °C, sonnig, windig' }] },
+      { k: 'photos', label: 'Fotos', type: 'photos' }
+    ],
+    values: e ? { ...e, photos } : { date: defDate() },
+    onSave: async v => {
+      const { photos: ph, ...rest } = v;
+      const o = e ? { ...e } : { id: U.uid(), tripId: D.t.id, comments: [] };
+      Object.assign(o, rest, { mood: +v.mood || 0 });
+      await db.put('entries', o);
+      await applyPhotos(ph, { entryId: o.id });
+      persistOnce();
+    },
+    onDelete: e ? async () => { for (const ph of D.photos.filter(x => x.entryId === e.id)) { delete ph.entryId; await db.put('photos', ph); } await db.del('entries', e.id); } : null,
+    delAsk: 'Diesen Eintrag löschen? Fotos bleiben in der Galerie.'
+  });
+}
+
+function expenseForm(x) {
+  formSheet({
+    title: x ? 'Ausgabe bearbeiten' : 'Neue Ausgabe',
+    fields: [
+      { k: 'title', label: 'Wofür?', req: true, ph: 'z. B. Abendessen, Mietwagen, Bootstour' },
+      { type: 'row', fields: [{ k: 'amount', label: 'Betrag', type: 'decimal', req: true, ph: '0,00' }, { k: 'currency', label: 'Währung', type: 'select', opts: CURRENCIES.map(c => [c, c]) }] },
+      { type: 'row', fields: [{ k: 'date', label: 'Datum', type: 'date' }, { k: 'cat', label: 'Kategorie', type: 'select', opts: Object.entries(EXP_CATS) }] },
+      { k: 'placeId', label: 'Ort (optional)', type: 'select', opts: placeOpts() }
+    ],
+    values: x || { date: defDate(), currency: D.t.currency || 'EUR', cat: 'food' },
+    onSave: async v => {
+      const o = x ? { ...x } : { id: U.uid(), tripId: D.t.id };
+      Object.assign(o, v);
+      await db.put('expenses', o);
+    },
+    onDelete: x ? () => db.del('expenses', x.id) : null
+  });
+}
+
+function photoForm(p) {
+  formSheet({
+    title: 'Foto bearbeiten',
+    fields: [
+      { k: 'caption', label: 'Bildunterschrift', type: 'textarea', rows: 3 },
+      { k: 'placeId', label: 'Gehört zum Ort', type: 'select', opts: placeOpts() },
+      { k: 'entryId', label: 'Gehört zum Tagebucheintrag', type: 'select', opts: [['', '—'], ...D.entries.map(e => [e.id, `${U.fShort(e.date)} · ${e.title || 'Eintrag'}`])] },
+      { k: 'loc', label: 'Aufnahmeort', type: 'location' }
+    ],
+    values: { ...p, loc: ll(p) },
+    onSave: async v => {
+      const o = await db.get('photos', p.id);
+      o.caption = v.caption;
+      for (const k of ['placeId', 'entryId']) { if (v[k]) o[k] = v[k]; else delete o[k]; }
+      if (v.loc) { o.lat = v.loc.lat; o.lng = v.loc.lng; } else { delete o.lat; delete o.lng; }
+      await db.put('photos', o);
+      await reopenLb(o.id);
+    }
+  });
+}
+
+function routeForm(r) {
+  formSheet({
+    title: 'Route bearbeiten',
+    fields: [{ k: 'name', label: 'Name', req: true }, { k: 'date', label: 'Datum', type: 'date' }, { k: 'color', label: 'Farbe', type: 'select', opts: ROUTE_COLORS.map((c, i) => [c, ['Koralle', 'Atlantik', 'Pink', 'Sonne', 'Grün', 'Violett'][i]]) }],
+    values: r,
+    onSave: async v => { await db.put('routes', { ...(await db.get('routes', r.id)), ...v }); },
+    onDelete: () => db.del('routes', r.id), delAsk: 'Diese Route löschen?'
+  });
+}
+
+// ---------- GPS-Aufzeichnung ----------
+const rec = { active: false, route: null, watch: null, lock: null, saver: null, onPoint: null, dist: 0 };
+async function wake() { try { rec.lock = await navigator.wakeLock?.request('screen'); } catch { /* nicht unterstützt */ } }
+document.addEventListener('visibilitychange', () => {
+  if (!rec.active) return;
+  if (document.visibilityState === 'visible') wake(); else saveRec();
+});
+function beginRec(r) {
+  Object.assign(rec, { active: true, route: r, dist: U.pathLength(r.points) });
+  try { localStorage.setItem('rj.rec', r.id); } catch { /* egal */ }
+  rec.warned = false;
+  rec.watch = navigator.geolocation.watchPosition(onPos, e => {
+    if (e.code === 1) { toast('GPS: ' + geoErr(e), 5000); A.stopRec(); }
+    else if (!rec.warned) { rec.warned = true; toast('GPS-Signal ist gerade schwach – die Aufzeichnung läuft weiter', 4000); }
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 60000 });
+  rec.saver = setInterval(saveRec, 15000);
+  wake(); showRecBar();
+}
+function onPos(p) {
+  const { latitude, longitude, accuracy } = p.coords;
+  if (accuracy > 50) return;
+  const pts = rec.route.points;
+  const pt = [+latitude.toFixed(6), +longitude.toFixed(6), p.timestamp];
+  const last = pts.at(-1);
+  if (last) { const d = U.dist(last, pt); if (d < Math.max(5, accuracy / 2)) return; rec.dist += d; }
+  pts.push(pt);
+  rec.onPoint?.(pt);
+}
+async function saveRec() { if (!rec.active) return; const r = rec.route; r.distance = rec.dist; await db.put('routes', r); }
+async function finishRoute(r) {
+  r.active = false;
+  r.distance = U.pathLength(r.points);
+  const t = r.points.map(p => p[2]).filter(Boolean);
+  r.duration = t.length > 1 ? t.at(-1) - t[0] : 0;
+  if (r.points.length < 2) { await db.del('routes', r.id); toast('Zu wenige GPS-Punkte – nichts gespeichert'); }
+  else { await db.put('routes', r); toast(`Route gespeichert: ${U.fKm(r.distance)}`); }
+}
+function showRecBar() {
+  const b = $('#recbar');
+  b.hidden = !rec.active;
+  b.innerHTML = rec.active ? `<span class="pulse"></span><span id="recInfo"></span><button data-act="stopRec">Stopp</button>` : '';
+  updRecBar();
+}
+function updRecBar() { const i = $('#recInfo'); if (i && rec.active) i.textContent = `Aufzeichnung · ${U.fKm(rec.dist)} · ${U.fClock(Date.now() - rec.route.startedAt)}`; }
+async function resumeRec() {
+  let id; try { id = localStorage.getItem('rj.rec'); } catch { return; }
+  if (!id) return;
+  const r = await db.get('routes', id);
+  if (!r?.active) { try { localStorage.removeItem('rj.rec'); } catch { /* egal */ } return; }
+  const s = openSheet(`${head('Aufzeichnung unterbrochen')}<div class="sheet-body"><p>Die Route „${esc(r.name)}“ wurde unterbrochen (bisher ${U.fKm(U.pathLength(r.points))}). Möchtest du weiter aufzeichnen?</p></div><div class="sheet-foot"><button class="btn" data-end>Beenden & speichern</button><button class="btn primary" data-go>Weiter aufzeichnen</button></div>`);
+  s.el.querySelector('[data-go]').onclick = () => { closeSheet(s); beginRec(r); refresh(); };
+  s.el.querySelector('[data-end]').onclick = async () => { closeSheet(s); try { localStorage.removeItem('rj.rec'); } catch { /* egal */ } await finishRoute(r); refresh(); };
+}
+
+// ---------- Backup ----------
+async function exportBackup() {
+  toast('Backup wird erstellt …', 60000);
+  const data = { app: 'reisejournal', version: 1, exportedAt: new Date().toISOString(), stores: {} };
+  const files = [];
+  for (const s of STORES) {
+    const rows = await db.all(s);
+    if (s === 'photos') {
+      data.stores.photos = rows.map(({ blob, thumb, ...r }) => r);
+      for (const p of rows) { files.push({ name: `photos/${p.id}.jpg`, data: p.blob }); if (p.thumb) files.push({ name: `thumbs/${p.id}.jpg`, data: p.thumb }); }
+    } else data.stores[s] = rows;
+  }
+  files.unshift({ name: 'reisejournal.json', data: JSON.stringify(data) });
+  const zip = await U.makeZip(files);
+  toast(`Backup fertig (${fmtBytes(zip.size)})`);
+  await U.saveFile(zip, `Reisejournal-Backup-${U.today()}.zip`);
+}
+async function importBackup(file) {
+  try {
+    toast('Backup wird gelesen …', 60000);
+    const files = await U.readZip(file);
+    if (!files['reisejournal.json']) throw new Error('Das ist kein Reisejournal-Backup.');
+    const data = JSON.parse(new TextDecoder().decode(files['reisejournal.json']));
+    if (data.app !== 'reisejournal') throw new Error('Das ist kein Reisejournal-Backup.');
+    const n = (data.stores.trips || []).length;
+    toast('Backup gelesen', 1000);
+    if (!await ask(`Backup vom ${new Date(data.exportedAt).toLocaleDateString('de-DE')} mit ${plural(n, 'Reise', 'Reisen')} einspielen? Vorhandene Daten bleiben erhalten, gleiche Einträge werden aktualisiert.`, 'Einspielen', false)) return;
+    // Die automatisch angelegte, unberührte Beispielreise nicht doppelt behalten
+    const incoming = new Set((data.stores.trips || []).map(t => t.id));
+    for (const t of await db.all('trips')) {
+      if (!t.seed || incoming.has(t.id) || t.updatedAt !== t.createdAt) continue;
+      let used = false;
+      for (const s of STORES) if (s !== 'trips' && (await db.byTrip(s, t.id)).length) used = true;
+      if (!used) await db.del('trips', t.id);
+    }
+    for (const s of STORES) for (const row of data.stores[s] || []) {
+      if (s === 'photos') {
+        const b = files[`photos/${row.id}.jpg`]; if (!b) continue;
+        row.blob = new Blob([b], { type: 'image/jpeg' });
+        const th = files[`thumbs/${row.id}.jpg`];
+        row.thumb = th ? new Blob([th], { type: 'image/jpeg' }) : row.blob;
+      }
+      await db.raw(s, row);
+    }
+    persistOnce();
+    toast('Backup eingespielt');
+    closeAll(); render();
+  } catch (e) { toast(e.message || 'Backup konnte nicht gelesen werden', 5000); }
+}
+const fmtBytes = b => b > 1e9 ? `${U.num(b / 1e9, 1)} GB` : b > 1e6 ? `${U.num(b / 1e6, 0)} MB` : `${U.num(b / 1e3, 0)} KB`;
+
+async function openSettings() {
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
+    <h3>Als App installieren</h3>
+    ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
+      : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
+      : installPrompt ? `<button class="btn primary" data-act="install">${ico('plus')} App installieren</button>`
+      : '<p>Wähle im Browser-Menü „App installieren“ oder „Zum Startbildschirm hinzufügen“.</p>'}
+    <h3>Deine Daten</h3>
+    <p>Reisen, Fotos und Routen werden nur auf diesem Gerät gespeichert, nicht in einer Cloud. Mach regelmäßig ein Backup, vor allem nach einer Reise, und bewahre es z. B. in iCloud Drive oder Google Drive auf. Mit dem Backup kannst du alles auch auf ein anderes Gerät übertragen.</p>
+    ${est ? `<p class="muted small">Belegt: ${fmtBytes(est.usage || 0)}${est.quota ? ` von ca. ${fmtBytes(est.quota)}` : ''}</p>` : ''}
+    <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv – der Browser löscht deine Daten nicht von selbst.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
+    <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>
+    <h3>GPS-Routen</h3>
+    <p>Die Aufzeichnung läuft, solange das Reisejournal geöffnet ist; der Bildschirm bleibt dabei an. Wird das Handy gesperrt, pausiert sie – öffnest du die App wieder, geht es weiter. Für lange Touren eignet sich eine Tracking-App, deren GPX-Datei du hier importierst.</p>
+    <h3>Quellen</h3>
+    <p class="muted small">Karten © OpenStreetMap-Mitwirkende und CARTO · Satellitenbilder © Esri · Ortssuche über Nominatim (OpenStreetMap)</p>
+  </div>`);
+}
+
+function openQuickAdd() {
+  const recHere = rec.active;
+  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren']];
+  openSheet(`${head('Hinzufügen')}<div class="sheet-body"><div class="quick">${items.map(([a, i, l]) => `<button class="q" data-act="${a}" data-close="1">${ico(i)}<span>${l}</span></button>`).join('')}</div></div>`);
+}
+
+// ---------- Aktionen ----------
+const A = {
+  closeSheet: () => closeSheet(),
+  settings: openSettings,
+  newTrip: () => tripForm(),
+  editTrip: () => tripForm(D.t),
+  quickAdd: openQuickAdd,
+  addHotel: () => hotelForm(),
+  editHotel: ({ id }) => hotelForm(D.hotels.find(h => h.id === id)),
+  addPerson: ({ hotel }) => personForm(null, hotel),
+  editPerson: ({ id }) => { const p = D.people.find(x => x.id === id); if (p) { if (sheets.length) closeSheet(); personForm(p); } },
+  addPlace: () => placeForm(),
+  editPlace: async ({ id }) => { const p = await db.get('places', id); closeAll(); placeForm(p); },
+  delPlace: async ({ id }) => { if (await ask('Diesen Ort löschen? Fotos bleiben in der Galerie.')) { await deletePlace(id); closeAll(); refresh(); } },
+  place: ({ id }) => openPlace(id),
+  placeHere: ({ lat, lng }) => { tripMap?.closePopup(); placeForm(null, { loc: { lat: +lat, lng: +lng } }); },
+  placeFilter: ({ f }) => { ui.placeFilter = f; drawPlaces(); },
+  showOnMap: ({ lat, lng }) => { ui.focus = [+lat, +lng]; goTab('map'); },
+  addEntry: () => entryForm(),
+  editEntry: ({ id }) => entryForm(D.entries.find(e => e.id === id)),
+  addExpense: () => expenseForm(),
+  editExpense: ({ id }) => expenseForm(D.expenses.find(e => e.id === id)),
+  expAll: () => { ui.expAll = !ui.expAll; refresh(); },
+  comments: ({ store, id }) => openComments(store, id),
+  async addComment({ store, id }) {
+    const ta = document.getElementById('cmt-' + id);
+    const text = ta?.value.trim();
+    if (!text) { ta?.focus(); return; }
+    const o = await db.get(store, id);
+    o.comments = [...(o.comments || []), { id: U.uid(), text, at: Date.now() }];
+    await db.put(store, o);
+    const box = document.querySelector(`[data-comments="${store}:${CSS.escape(id)}"]`);
+    if (box) box.outerHTML = commentsHtml(store, o);
+  },
+  async delComment({ store, id, c }) {
+    if (!await ask('Kommentar löschen?')) return;
+    const o = await db.get(store, id);
+    o.comments = (o.comments || []).filter(x => x.id !== c);
+    await db.put(store, o);
+    const box = document.querySelector(`[data-comments="${store}:${CSS.escape(id)}"]`);
+    if (box) box.outerHTML = commentsHtml(store, o);
+  },
+  addPhotos: () => pickFiles().then(fs => addPhotos(fs, D.t.id)).then(ids => { if (ids.length) refresh(); }),
+  addPlacePhotos: ({ id }) => pickFiles().then(async fs => {
+    if (!(await addPhotos(fs, D.t.id, { placeId: id })).length) return;
+    const s = sheets.find(x => x.placeId === id);
+    if (s) { s.onClose = null; closeSheet(s); }
+    await refresh(); openPlace(id);
+  }),
+  lb: ({ scope, sid, id }) => {
+    const all = D?.photos || [];
+    const list = scope === 'place' ? all.filter(p => p.placeId === sid) : scope === 'entry' ? all.filter(p => p.entryId === sid) : all;
+    openLightbox(list, id);
+  },
+  lbClose: closeLightbox,
+  lbEdit: () => { const p = lbPhoto(); if (p) photoForm(p); },
+  lbComments: () => { const p = lbPhoto(); if (p) openComments('photos', p.id, () => reopenLb(p.id)); },
+  async lbCover() {
+    const p = lbPhoto(); if (!p || !D) return;
+    D.t.coverId = p.id; await db.put('trips', D.t);
+    toast('Als Titelbild der Reise gesetzt'); refresh();
+  },
+  async lbDelete() {
+    const p = lbPhoto(); if (!p) return;
+    if (!await ask('Dieses Foto endgültig löschen?')) return;
+    await db.del('photos', p.id); dropUrls(p.id);
+    if (D?.t.coverId === p.id) { D.t.coverId = null; await db.put('trips', D.t); }
+    const rest = LB.list.filter(x => x.id !== p.id);
+    const next = rest[Math.min(LB.i, rest.length - 1)];
+    closeLightbox(); await refresh();
+    if (next) openLightbox(rest, next.id);
+  },
+  delPack: async ({ id }) => { D.t.packing = (D.t.packing || []).filter(i => i.id !== id); await db.put('trips', D.t); refresh(); },
+  async startRec() {
+    if (rec.active) { toast('Es läuft bereits eine Aufzeichnung'); return; }
+    if (!navigator.geolocation) { toast('GPS ist auf diesem Gerät nicht verfügbar'); return; }
+    const r = { id: U.uid(), tripId: D.t.id, name: `Route vom ${U.fWeek(U.today())}`, date: U.today(), points: [], source: 'gps', color: ROUTE_COLORS[D.routes.length % ROUTE_COLORS.length], active: true, startedAt: Date.now() };
+    await db.put('routes', r);
+    beginRec(r);
+    toast('Aufzeichnung läuft – lass die App geöffnet', 4000);
+    persistOnce();
+    refresh();
+  },
+  async stopRec() {
+    if (!rec.active) return;
+    navigator.geolocation.clearWatch(rec.watch); clearInterval(rec.saver);
+    try { await rec.lock?.release(); } catch { /* egal */ }
+    const r = rec.route;
+    Object.assign(rec, { active: false, route: null, lock: null, onPoint: null });
+    try { localStorage.removeItem('rj.rec'); } catch { /* egal */ }
+    showRecBar();
+    await finishRoute(r);
+    refresh();
+  },
+  importGpx: () => pickFiles('', true).then(async fs => {
+    let n = 0;
+    for (const f of fs) {
+      try {
+        const g = U.parseGpx(await f.text());
+        const pts = g.points.map(p => [+p[0].toFixed(6), +p[1].toFixed(6), p[2]]);
+        const times = pts.map(p => p[2]).filter(Boolean);
+        await db.put('routes', { id: U.uid(), tripId: D.t.id, name: g.name || f.name.replace(/\.gpx$/i, ''), date: times[0] ? U.dateStr(new Date(times[0])) : defDate(), points: pts, source: 'gpx', color: ROUTE_COLORS[(D.routes.length + n) % ROUTE_COLORS.length], distance: U.pathLength(pts), duration: times.length > 1 ? times.at(-1) - times[0] : 0 });
+        n++;
+      } catch (e) { toast(`${f.name}: ${e.message}`, 4000); }
+    }
+    if (n) { toast(`${plural(n, 'Route', 'Routen')} importiert`); refresh(); }
+  }),
+  routeMenu: ({ id }) => {
+    const r = D.routes.find(x => x.id === id); if (!r) return;
+    openSheet(`${head(r.name)}<div class="sheet-body"><p class="muted">${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''} · ${r.points.length} Punkte</p><div class="btns"><button class="btn sea" data-act="routeShow" data-id="${esc(id)}">${ico('map', 'sm')} Auf der Karte</button><button class="btn" data-act="routeEdit" data-id="${esc(id)}">${ico('edit', 'sm')} Bearbeiten</button><button class="btn" data-act="routeExport" data-id="${esc(id)}">${ico('share', 'sm')} GPX exportieren</button></div></div>`);
+  },
+  routeShow: ({ id }) => { ui.focusRoute = id; goTab('map'); },
+  routeEdit: ({ id }) => { closeSheet(); routeForm(D.routes.find(x => x.id === id)); },
+  routeExport: ({ id }) => { const r = D.routes.find(x => x.id === id); U.saveFile(new Blob([U.buildGpx(r)], { type: 'application/gpx+xml' }), `${r.name.replace(/[^\w\-äöüÄÖÜß ]+/g, '').trim() || 'Route'}.gpx`); },
+  mapLocate: () => {
+    const m = tripMap; if (!m) return;
+    toast('Standort wird gesucht …');
+    m.once('locationfound', e => { L.circle(e.latlng, { radius: e.accuracy, weight: 1, fillOpacity: .08 }).addTo(m); L.marker(e.latlng, { icon: meIcon(), zIndexOffset: 1000 }).addTo(m); toast('Du bist hier'); });
+    m.once('locationerror', e => toast('Standort nicht verfügbar: ' + e.message, 4000));
+    m.locate({ setView: true, maxZoom: 16, enableHighAccuracy: true });
+  },
+  async locSearch() {
+    const q = $('#locQ')?.value.trim(); if (!q) return;
+    const p = U.parseLocation(q);
+    if (p) { setLoc(p[0], p[1], true, true); return; }
+    const res = $('#locRes');
+    res.innerHTML = '<p class="hint" style="padding:8px 12px">Suche …</p>';
+    try {
+      const m = FORM?.map;
+      const b = m && m.getZoom() >= 6 ? m.getBounds() : null;
+      const r = await U.geocode(q, b ? [b.getWest(), b.getNorth(), b.getEast(), b.getSouth()].map(x => x.toFixed(4)).join(',') : '');
+      if (FORM) FORM.results = r;
+      res.innerHTML = r.length ? r.map((x, i) => `<button type="button" data-act="locPick" data-i="${i}"><b>${esc(x.name)}</b>${esc(x.label)}</button>`).join('') : '<p class="hint" style="padding:8px 12px">Nichts gefunden. Versuch es mit Ort und Stadt, z. B. „Strandbar Corralejo“.</p>';
+    } catch { res.innerHTML = '<p class="hint" style="padding:8px 12px">Suche gerade nicht möglich – bist du offline? Tippe den Ort einfach auf der Karte an.</p>'; }
+  },
+  locPick: ({ i }) => { const x = FORM?.results[i]; if (!x) return; setLoc(x.lat, x.lng, true); $('#locRes').innerHTML = ''; FORM.onPick?.(x); },
+  locMe: () => {
+    if (!navigator.geolocation) { toast('GPS ist auf diesem Gerät nicht verfügbar'); return; }
+    toast('Standort wird gesucht …');
+    navigator.geolocation.getCurrentPosition(p => { setLoc(p.coords.latitude, p.coords.longitude, true, true); toast('Standort übernommen'); }, e => toast('Standort: ' + geoErr(e), 4000), { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 });
+  },
+  locClear: () => { if (!FORM) return; FORM.loc = null; FORM.marker?.remove(); FORM.marker = null; $('#locTxt').textContent = 'Kein Ort gesetzt'; },
+  phToggle: (_, el) => {
+    const t = el.closest('.t');
+    if (t.classList.contains('new')) { for (const list of Object.values(FORM?.files || {})) { const i = list.findIndex(x => x.key === t.dataset.key); if (i >= 0) list.splice(i, 1); } t.remove(); }
+    else t.classList.toggle('gone');
+  },
+  exportBackup: () => exportBackup().catch(e => toast('Backup fehlgeschlagen: ' + e.message, 5000)),
+  importBackup: () => pickFiles('', false).then(([f]) => f && importBackup(f)),
+  persist: async () => { const ok = await navigator.storage?.persist?.().catch(() => false); toast(ok ? 'Speicher ist jetzt dauerhaft gesichert' : 'Der Browser hat es abgelehnt – installiere das Reisejournal als App.', 5000); closeSheet(); },
+  install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; closeSheet(); }
+};
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = A[el.dataset.act];
+  if (!fn) return;
+  e.preventDefault();
+  if (el.dataset.close) closeSheet();
+  Promise.resolve(fn(el.dataset, el)).catch(err => { console.error(err); toast(err.message || 'Da ist etwas schiefgelaufen', 4000); });
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if (sheets.length) closeSheet(); else closeLightbox(); return; }
+  if (LB && !sheets.length && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); lbMove(e.key === 'ArrowRight' ? 1 : -1); return; }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[role=button][data-act]')) { e.preventDefault(); e.target.click(); }
+});
+document.addEventListener('change', async e => {
+  const id = e.target.dataset?.pack;
+  if (!id || !D) return;
+  const it = (D.t.packing || []).find(i => i.id === id);
+  if (!it) return;
+  it.done = e.target.checked;
+  await db.put('trips', D.t);
+  refresh();
+});
+document.addEventListener('submit', async e => {
+  if (e.target.dataset.form !== 'pack') return;
+  e.preventDefault();
+  const inp = $('#packText');
+  const text = inp.value.trim();
+  if (!text || !D) return;
+  D.t.packing = [...(D.t.packing || []), { id: U.uid(), text, done: false }];
+  await db.put('trips', D.t);
+  await refresh();
+  $('#packText')?.focus();
+});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installPrompt = e; });
+
+// Countdown und Aufzeichnungsanzeige jede Sekunde aktualisieren
+setInterval(() => {
+  for (const el of $$('[data-cd]')) {
+    const ms = +el.dataset.cd - Date.now();
+    if (ms <= 0) { refresh(); break; }
+    const p = U.countdownParts(ms);
+    $$('b', el).forEach((b, i) => { const v = String([p.d, p.h, p.m, p.s][i]); if (b.textContent !== v) b.textContent = v; });
+  }
+  updRecBar();
+}, 1000);
+
+// Beim ersten Start die Fuerteventura-Reise anlegen
+async function seed() {
+  try { if (localStorage.getItem('rj.seeded')) return; localStorage.setItem('rj.seeded', '1'); } catch { return; }
+  if ((await db.all('trips')).length) return;
+  await db.put('trips', { id: U.uid(), title: 'Fuerteventura', destination: 'Kanarische Inseln, Spanien', start: '2026-12-13', end: '2026-12-20', startTime: '', countdown: true, center: [28.36, -14.02], currency: 'EUR', companions: '', notes: '', packing: [], seed: true });
+}
+
+(async () => {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { await seed(); } catch (e) { console.error(e); }
+  await render();
+  resumeRec().catch(() => {});
+})();

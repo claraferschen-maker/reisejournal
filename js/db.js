@@ -1,0 +1,53 @@
+// Lokale Datenbank (IndexedDB). Alles bleibt auf diesem Gerät.
+const NAME = 'reisejournal';
+const VERSION = 1;
+export const STORES = ['trips', 'hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses'];
+
+let opening;
+function open() {
+  opening ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open(NAME, VERSION);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      for (const s of STORES) {
+        if (d.objectStoreNames.contains(s)) continue;
+        const os = d.createObjectStore(s, { keyPath: 'id' });
+        if (s !== 'trips') os.createIndex('tripId', 'tripId');
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return opening;
+}
+
+async function run(store, mode, fn) {
+  const d = await open();
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(store, mode);
+    let out;
+    const req = fn(t.objectStore(store));
+    if (req) req.onsuccess = () => { out = req.result; };
+    t.oncomplete = () => resolve(out);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+}
+
+export const db = {
+  get: (s, id) => run(s, 'readonly', o => o.get(id)),
+  all: s => run(s, 'readonly', o => o.getAll()),
+  byTrip: (s, tripId) => run(s, 'readonly', o => o.index('tripId').getAll(tripId)),
+  async put(s, v) { v.updatedAt = Date.now(); v.createdAt ??= v.updatedAt; await run(s, 'readwrite', o => o.put(v)); return v; },
+  raw: (s, v) => run(s, 'readwrite', o => o.put(v)),
+  del: (s, id) => run(s, 'readwrite', o => o.delete(id)),
+  clear: s => run(s, 'readwrite', o => o.clear()),
+  async deleteTrip(id) {
+    for (const s of STORES) {
+      if (s === 'trips') continue;
+      const rows = await db.byTrip(s, id);
+      for (const r of rows) await db.del(s, r.id);
+    }
+    await db.del('trips', id);
+  }
+};
