@@ -376,13 +376,15 @@ function packSection(t) {
 VIEWS.map = d => {
   const recHere = rec.active && rec.route.tripId === d.t.id;
   return {
-    html: `<div id="tripmap" class="trip-map"></div><div class="map-tools">${recHere ? `<button class="btn" data-act="stopRec">${ico('stop')} Stopp</button>` : `<button class="btn" data-act="startRec">${ico('rec')} Aufzeichnen</button>`}<button class="btn" data-act="mapLocate">${ico('locate')} Mein Standort</button></div><div class="map-hint" id="mapHint">Tippe auf die Karte, um einen Ort zu speichern</div>`,
+    html: `<div id="tripmap" class="trip-map"></div><div class="map-tools">${recHere ? `<button class="btn" data-act="stopRec">${ico('stop')} Stopp</button>` : `<button class="btn" data-act="startRec">${ico('rec')} Aufzeichnen</button>`}<button class="btn" data-act="mapLocate">${ico('locate')} Mein Standort</button><button class="btn" data-act="mapAll">${ico('map')} Alles zeigen</button></div><div class="map-hint" id="mapHint">Tippe auf die Karte, um einen Ort zu speichern</div>`,
     after: () => { buildTripMap(d); setTimeout(() => $('#mapHint')?.remove(), 5000); }
   };
 };
 function placePopup(p) {
   return `<b>${esc(p.name)}</b><br><span class="muted">${esc((CATS[p.cat] || CATS.other).label)}${p.status === 'wish' ? ' · Wunschliste' : ''}</span>${p.rating ? '<br>' + stars(p.rating) : ''}<br><button class="btn sm sea" data-act="place" data-id="${esc(p.id)}">Details</button>`;
 }
+function mapViews() { try { return JSON.parse(localStorage.getItem('rj.mapview')) || {}; } catch { return {}; } }
+function saveMapView(id, v) { const all = mapViews(); all[id] = v; try { localStorage.setItem('rj.mapview', JSON.stringify(all)); } catch { /* voll */ } }
 function buildTripMap(d) {
   const el = $('#tripmap');
   if (!el) return;
@@ -401,9 +403,24 @@ function buildTripMap(d) {
     rec.onPoint = pt => live.addLatLng([pt[0], pt[1]]);
   }
   const all = L.featureGroup(Object.values(g)).getBounds();
+  m._rjAll = all;
+  // Zuletzt gesehenen Ausschnitt, Kartenart und ausgeblendete Ebenen wiederherstellen
+  const saved = mapViews()[d.t.id];
+  if (saved?.base === 'Satellit') { const b = m._rjLayers._layers.map(l => l.layer); b[0].remove(); b[1].addTo(m); }
+  for (const k of saved?.hide || []) g[k]?.remove();
   if (ui.focus) { m.setView(ui.focus, 17, { animate: false }); ui.focus = null; }
   else if (ui.focusRoute && lines[ui.focusRoute]) { m.fitBounds(lines[ui.focusRoute].getBounds(), { padding: [30, 30], animate: false }); lines[ui.focusRoute].openPopup(); ui.focusRoute = null; }
+  else if (saved?.c) m.setView(saved.c, saved.z, { animate: false });
   else if (all.isValid()) m.fitBounds(all, { padding: [50, 50], maxZoom: 15, animate: false });
+  const remember = () => {
+    const c = m.getCenter();
+    saveMapView(d.t.id, {
+      c: [+c.lat.toFixed(6), +c.lng.toFixed(6)], z: m.getZoom(),
+      base: m.hasLayer(m._rjLayers._layers[1].layer) ? 'Satellit' : 'Karte',
+      hide: Object.keys(g).filter(k => !m.hasLayer(g[k]))
+    });
+  };
+  m.on('moveend zoomend baselayerchange overlayadd overlayremove', remember);
   m.on('click', e => {
     const { lat, lng } = e.latlng;
     L.popup().setLatLng(e.latlng).setContent(`<b>Neuer Ort</b><br><span class="muted">${U.fCoord(lat, lng)}</span><br><button class="btn sm primary" data-act="placeHere" data-lat="${lat}" data-lng="${lng}">${ico('pin', 'sm')} Hier speichern</button>`).openOn(m);
@@ -638,8 +655,9 @@ function formSheet({ title, fields, values = {}, onSave, onDelete, delAsk, delLa
 // Ortsauswahl im Formular
 function initLoc(s, v, center) {
   const el = $('#locMap', s.el);
-  const c = center || D?.t.center;
-  const m = makeMap(el, { center: v ? [v.lat, v.lng] : c || [30, 0], zoom: v ? 15 : c ? 10 : 2, layers: false });
+  const last = !center && D?.t && mapViews()[D.t.id];
+  const c = center || last?.c || D?.t.center;
+  const m = makeMap(el, { center: v ? [v.lat, v.lng] : c || [30, 0], zoom: v ? 15 : last ? Math.max(last.z, 12) : c ? 10 : 2, layers: false });
   s.maps.push(m);
   FORM.map = m;
   if (v) setLoc(v.lat, v.lng);
@@ -1271,6 +1289,11 @@ const A = {
   routeShow: ({ id }) => { ui.focusRoute = id; goTab('map'); },
   routeEdit: ({ id }) => { closeSheet(); routeForm(D.routes.find(x => x.id === id)); },
   routeExport: ({ id }) => { const r = D.routes.find(x => x.id === id); U.saveFile(new Blob([U.buildGpx(r)], { type: 'application/gpx+xml' }), `${r.name.replace(/[^\w\-äöüÄÖÜß ]+/g, '').trim() || 'Route'}.gpx`); },
+  mapAll: () => {
+    const m = tripMap; if (!m) return;
+    if (m._rjAll?.isValid()) m.fitBounds(m._rjAll, { padding: [50, 50], maxZoom: 15 });
+    else toast('Noch nichts auf der Karte');
+  },
   mapLocate: () => {
     const m = tripMap; if (!m) return;
     toast('Standort wird gesucht …');
