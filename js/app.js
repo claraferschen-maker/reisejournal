@@ -1051,7 +1051,7 @@ async function openSettings() {
     <h3>GPS-Routen</h3>
     <p>Die Aufzeichnung läuft, solange das Reisejournal geöffnet ist; der Bildschirm bleibt dabei an. Wird das Handy gesperrt, pausiert sie – öffnest du die App wieder, geht es weiter. Für lange Touren eignet sich eine Tracking-App, deren GPX-Datei du hier importierst.</p>
     <h3>Quellen</h3>
-    <p class="muted small">Karten © OpenStreetMap-Mitwirkende und CARTO · Satellitenbilder © Esri · Ortssuche über Nominatim (OpenStreetMap)</p>
+    <p class="muted small">Karten © OpenStreetMap-Mitwirkende · Satellitenbilder © Esri · Ortssuche über Nominatim (OpenStreetMap)</p>
   </div>`);
 }
 

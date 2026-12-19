@@ -1,4 +1,4 @@
-// Karten mit Leaflet: Straßenkarte (CARTO/OpenStreetMap) und Satellit (Esri)
+// Karten mit Leaflet: Straßenkarte (OpenStreetMap, ohne Schlüssel) und Satellit (Esri)
 import { CATS, HOTEL_COLOR, ico } from './icons.js';
 import { esc } from './util.js';
 
@@ -6,9 +6,9 @@ const L = window.L;
 
 export function baseLayers() {
   return {
-    Karte: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      maxZoom: 20, subdomains: 'abcd',
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>'
+    Karte: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, crossOrigin: true,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende'
     }),
     Satellit: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       maxZoom: 19, attribution: 'Bilder © Esri, Maxar, Earthstar Geographics'

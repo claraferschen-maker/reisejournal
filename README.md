@@ -22,7 +22,7 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 Alle Daten bleiben **nur auf deinem Gerät** (im Browser-Speicher IndexedDB). Es gibt keinen Server und keine Cloud. Deshalb: regelmäßig unter *Einstellungen → Backup erstellen* sichern.
 
 Externe Dienste, die die App nutzt:
-- Kartenkacheln: CARTO (OpenStreetMap-Daten) und Esri (Satellit)
+- Kartenkacheln: OpenStreetMap und Esri (Satellit), ohne API-Schlüssel
 - Ortssuche: Nominatim (OpenStreetMap)
 - Schriften: Google Fonts
 
