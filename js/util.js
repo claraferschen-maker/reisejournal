@@ -109,7 +109,7 @@ export async function reverseGeocode(lat, lng) {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=de&lat=${lat}&lon=${lng}`);
     if (!r.ok) return null;
     const x = await r.json();
-    return { name: x.name || '', label: x.display_name || '' };
+    return { name: x.name || '', label: x.display_name || '', category: x.category || '', type: x.type || '' };
   } catch { return null; }
 }
 
@@ -313,4 +313,45 @@ export function tidyText(text, { commands = true } = {}) {
   t = t.replace(/(^|[.!?]\s+|\n\s*)(\p{Ll})/gu, (m, a, b) => a + b.toUpperCase());
   if (t && !/[.!?:…"“)]$/.test(t)) t += '.';
   return t;
+}
+
+// ---------- Google-Zeitachse lesen ----------
+// Unterstützt: Android-Export (semanticSegments/rawSignals), iPhone-Export (Liste),
+// ältere Takeout-Dateien (Records.json "locations", Semantic Location History "timelineObjects").
+const llStr = s => { const m = String(s ?? '').match(/(-?\d+(?:\.\d+)?)\s*°?\s*,\s*(-?\d+(?:\.\d+)?)/); return m ? [+m[1], +m[2]] : null; };
+const llE7 = o => o?.latitudeE7 != null ? [o.latitudeE7 / 1e7, o.longitudeE7 / 1e7] : o?.latE7 != null ? [o.latE7 / 1e7, o.lngE7 / 1e7] : null;
+const ts = (iso, ms) => { const t = Date.parse(iso); return isFinite(t) ? t : isFinite(+ms) && ms != null ? +ms : NaN; };
+export function parseTimeline(data) {
+  const pts = [], visits = [];
+  const add = (ll, t) => { if (ll && isFinite(t) && Math.abs(ll[0]) <= 90 && Math.abs(ll[1]) <= 180) pts.push([+ll[0].toFixed(6), +ll[1].toFixed(6), t]); };
+  const segs = Array.isArray(data) ? data : data?.semanticSegments || [];
+  for (const s of segs) {
+    const st = ts(s.startTime), en = ts(s.endTime);
+    for (const p of s.timelinePath || []) add(llStr(p.point), p.time ? ts(p.time) : st + (+p.durationMinutesOffsetFromStartTime || 0) * 6e4);
+    const c = s.visit?.topCandidate;
+    const ll = c && llStr(c.placeLocation?.latLng ?? c.placeLocation);
+    if (ll) visits.push({ lat: ll[0], lng: ll[1], start: st, end: en, type: c.semanticType || '', pid: c.placeId || c.placeID || '' });
+  }
+  for (const r of data?.rawSignals || []) { const p = r.position; if (p && (p.accuracyMeters ?? 0) <= 100) add(llStr(p.LatLng ?? p.latLng), ts(p.timestamp)); }
+  for (const l of data?.locations || []) if ((l.accuracy ?? 0) <= 100) add(llE7(l), ts(l.timestamp, l.timestampMs));
+  for (const o of data?.timelineObjects || []) {
+    const v = o.placeVisit;
+    if (v) { const ll = llE7(v.location); if (ll) visits.push({ lat: ll[0], lng: ll[1], start: ts(v.duration?.startTimestamp, v.duration?.startTimestampMs), end: ts(v.duration?.endTimestamp, v.duration?.endTimestampMs), name: v.location.name || '', address: v.location.address || '', pid: v.location.placeId || '', type: v.location.semanticType || '' }); }
+    const a = o.activitySegment;
+    if (a) for (const p of a.simplifiedRawPath?.points || []) add(llE7(p), ts(p.timestamp, p.timestampMs));
+  }
+  pts.sort((a, b) => a[2] - b[2]);
+  return { pts, visits: visits.filter(v => isFinite(v.start) && isFinite(v.end)) };
+}
+export function guessCategory(cat = '', type = '') {
+  const t = `${cat}/${type}`;
+  if (/restaurant|fast_food|food_court|biergarten/.test(t)) return 'food';
+  if (/cafe|bar|pub|ice_cream|nightclub/.test(t)) return 'cafe';
+  if (/beach/.test(t)) return 'beach';
+  if (/viewpoint/.test(t)) return 'view';
+  if (/^shop|marketplace|mall/.test(t)) return 'shop';
+  if (/museum|attraction|monument|castle|church|place_of_worship|artwork|memorial|ruins|lighthouse|historic/.test(t)) return 'sight';
+  if (/water_park|dive|surf|sports|marina|zoo|theme_park|golf/.test(t)) return 'act';
+  if (/^natural|nature_reserve|peak|volcano|dune|cliff|park/.test(t)) return 'nature';
+  return 'other';
 }

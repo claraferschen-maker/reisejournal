@@ -406,3 +406,8 @@ button.chip.on { background: var(--sea2); border-color: var(--sea2); color: #fff
 .loc { border-radius: 18px; }
 #toast { background: #0d3a44; color: #e2fbf9; border-radius: 18px; }
 .leaflet-container { background: #bfeae6; }
+.tl-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.tl-row > input { width: 22px; height: 22px; margin-top: 12px; accent-color: var(--sea2); flex: none; }
+.tl-row > div { flex: 1; }
+.tl-name { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 16px; font-weight: 700; }
+.tl-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }

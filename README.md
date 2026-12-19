@@ -10,6 +10,7 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 - **Orte & Pins**: Restaurants, Bars, Strände, Aussichtspunkte usw. mit Kategorie, Bewertung, Preisen, Notizen, Fotos, Kommentaren und Wunschliste. Pins setzt du per Tipp auf die Karte, per Ortssuche, über deinen GPS-Standort oder mit einem eingefügten Google-Maps-Link
 - **Karte** (Straßenkarte und Satellit) mit allen Orten, Hotels, Routen und Fotos mit Standort
 - **GPS-Routen**: aufzeichnen, solange die App offen ist; außerdem GPX-Import aus Tracking-Apps und GPX-Export
+- **Google-Zeitachse importieren:** die auf dem Handy exportierte Zeitachse (Einstellungen → Standort → Zeitachse → Zeitachse exportieren) einlesen – daraus werden Tagesrouten und besuchte Orte für den Reisezeitraum
 - **Reisetagebuch** pro Reisetag mit Text, Stimmung, Wetter, Fotos und Kommentaren
 - **Per Sprache:** Einträge diktieren (der Text wird automatisch aufgeräumt: „äh“, Wiederholungen, Satzzeichen, Großschreibung am Satzanfang) oder Sprachnotizen aufnehmen und später anhören
 - **Fotos**: werden verkleinert gespeichert und nach Tagen sortiert. Fotos mit GPS-Daten landen automatisch auf der Karte

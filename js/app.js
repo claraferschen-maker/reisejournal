@@ -239,7 +239,7 @@ async function renderHome(my) {
         .bindPopup(`<b>${esc(t.title)}</b><br>${esc(U.fRange(t.start, t.end))}<br><a class="btn sm sea" href="#/trip/${esc(t.id)}">Öffnen</a>`);
       return t.center;
     });
-    if (pts.length === 1) m.setView(pts[0], 6); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6 });
+    if (pts.length === 1) m.setView(pts[0], 6, { animate: false }); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6, animate: false });
   }
 }
 
@@ -333,8 +333,8 @@ function peopleSection(d) {
 function routeSection(d) {
   const recHere = rec.active && rec.route.tripId === d.t.id;
   return `<section class="sec"><div class="sec-head"><h2>Routen</h2></div><div class="card">
-    ${d.routes.length ? `<ul class="rows">${d.routes.map(r => `<li class="click" data-act="routeMenu" data-id="${esc(r.id)}"><span class="dot" style="background:${esc(r.color || ROUTE_COLORS[0])}"></span><div class="grow">${esc(r.name)}<small>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''}${r.source === 'gpx' ? ' · GPX' : ''}${r.active ? ' · wird aufgezeichnet' : ''}</small></div>${ico('route', 'sm')}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Zeichne eure Wege per GPS auf oder importiere GPX-Dateien aus einer Tracking-App.</p>'}
-    <div class="btns">${recHere ? `<button class="btn primary" data-act="stopRec">${ico('stop')} Aufzeichnung beenden</button>` : `<button class="btn primary" data-act="startRec">${ico('rec')} Route aufzeichnen</button>`}<button class="btn" data-act="importGpx">${ico('upload')} GPX importieren</button></div>
+    ${d.routes.length ? `<ul class="rows">${d.routes.map(r => `<li class="click" data-act="routeMenu" data-id="${esc(r.id)}"><span class="dot" style="background:${esc(r.color || ROUTE_COLORS[0])}"></span><div class="grow">${esc(r.name)}<small>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''}${r.source === 'gpx' ? ' · GPX' : r.source === 'timeline' ? ' · Google' : ''}${r.active ? ' · wird aufgezeichnet' : ''}</small></div>${ico('route', 'sm')}</li>`).join('')}</ul>` : '<p class="muted" style="margin:0">Zeichne eure Wege per GPS auf oder importiere GPX-Dateien aus einer Tracking-App.</p>'}
+    <div class="btns">${recHere ? `<button class="btn primary" data-act="stopRec">${ico('stop')} Aufzeichnung beenden</button>` : `<button class="btn primary" data-act="startRec">${ico('rec')} Route aufzeichnen</button>`}<button class="btn" data-act="importGpx">${ico('upload')} GPX importieren</button><button class="btn" data-act="importTimeline">${ico('map')} Google-Zeitachse</button></div>
     <p class="hint">Die Aufzeichnung läuft, solange die App geöffnet und der Bildschirm an ist. Für lange Touren mit gesperrtem Handy: mit einer Tracking-App aufzeichnen (z. B. Komoot oder Strava) und die GPX-Datei hier importieren.</p>
   </div></section>`;
 }
@@ -401,9 +401,9 @@ function buildTripMap(d) {
     rec.onPoint = pt => live.addLatLng([pt[0], pt[1]]);
   }
   const all = L.featureGroup(Object.values(g)).getBounds();
-  if (ui.focus) { m.setView(ui.focus, 17); ui.focus = null; }
-  else if (ui.focusRoute && lines[ui.focusRoute]) { m.fitBounds(lines[ui.focusRoute].getBounds(), { padding: [30, 30] }); lines[ui.focusRoute].openPopup(); ui.focusRoute = null; }
-  else if (all.isValid()) m.fitBounds(all, { padding: [50, 50], maxZoom: 15 });
+  if (ui.focus) { m.setView(ui.focus, 17, { animate: false }); ui.focus = null; }
+  else if (ui.focusRoute && lines[ui.focusRoute]) { m.fitBounds(lines[ui.focusRoute].getBounds(), { padding: [30, 30], animate: false }); lines[ui.focusRoute].openPopup(); ui.focusRoute = null; }
+  else if (all.isValid()) m.fitBounds(all, { padding: [50, 50], maxZoom: 15, animate: false });
   m.on('click', e => {
     const { lat, lng } = e.latlng;
     L.popup().setLatLng(e.latlng).setContent(`<b>Neuer Ort</b><br><span class="muted">${U.fCoord(lat, lng)}</span><br><button class="btn sm primary" data-act="placeHere" data-lat="${lat}" data-lng="${lng}">${ico('pin', 'sm')} Hier speichern</button>`).openOn(m);
@@ -992,6 +992,76 @@ async function resumeRec() {
   s.el.querySelector('[data-end]').onclick = async () => { closeSheet(s); try { localStorage.removeItem('rj.rec'); } catch { /* egal */ } await finishRoute(r); refresh(); };
 }
 
+
+// ---------- Google-Zeitachse importieren ----------
+async function importTimeline(file) {
+  toast('Zeitachse wird gelesen …', 60000);
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { toast('Die Datei konnte nicht gelesen werden. Wähle die exportierte Zeitachsen-Datei (.json).', 6000); return; }
+  const { pts, visits } = U.parseTimeline(data);
+  const t = D.t;
+  const from = U.parseDate(t.start).getTime(), to = U.parseDate(U.addDays(t.end, 1)).getTime();
+  let P = pts.filter(p => p[2] >= from && p[2] < to);
+  let V = visits.filter(v => v.end > from && v.start < to && v.end - v.start >= 6e5 && !/HOME|WORK/.test(v.type));
+  const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const ref = t.center || (P.length ? [med(P.map(p => p[0])), med(P.map(p => p[1]))] : V.length ? [V[0].lat, V[0].lng] : null);
+  const near = ll => !ref || U.dist(ref, ll) < 150e3;
+  P = P.filter(near); V = V.filter(v => near([v.lat, v.lng]));
+  if (!P.length && !V.length) { toast(`In der Datei gibt es keine Zeitachsen-Daten vom ${U.fShort(t.start)} bis ${U.fShort(t.end)}.`, 6000); return; }
+  // Tagesrouten
+  const days = new Map();
+  for (const p of P) { const k = U.dateStr(new Date(p[2])); if (!days.has(k)) days.set(k, []); const a = days.get(k); const l = a.at(-1); if (!l || l[0] !== p[0] || l[1] !== p[1]) a.push(p); }
+  const done = new Set(D.routes.filter(r => r.tlDay).map(r => r.tlDay));
+  const routes = [...days].filter(([k, a]) => a.length > 1 && !done.has(k)).map(([k, a]) => ({ day: k, pts: a, km: U.pathLength(a) }));
+  // Besuche zusammenfassen (gleicher Ort mehrfach besucht)
+  const list = [];
+  for (const v of V.sort((a, b) => a.start - b.start)) {
+    const same = list.find(x => (v.pid && x.pid === v.pid) || U.dist([x.lat, x.lng], [v.lat, v.lng]) < 60);
+    if (same) { same.times.push([v.start, v.end]); continue; }
+    const hotel = D.hotels.find(h => h.lat != null && U.dist([h.lat, h.lng], [v.lat, v.lng]) < 150);
+    if (D.places.some(p => p.lat != null && U.dist([p.lat, p.lng], [v.lat, v.lng]) < 60)) continue;
+    list.push({ ...v, times: [[v.start, v.end]], cat: 'other', hotel: hotel?.name });
+  }
+  if (!routes.length && !list.length) { toast('Alles aus diesem Zeitraum ist schon importiert.', 4000); return; }
+  const when = x => x.times.map(([a, b]) => `${U.fWeek(U.dateStr(new Date(a)))}, ${U.fTime(a)}–${U.fTime(b)}`).slice(0, 2).join(' · ') + (x.times.length > 2 ? ` · und ${x.times.length - 2}× mehr` : '');
+  const s = openSheet(`${head('Google-Zeitachse')}<div class="sheet-body">
+    <p>Gefunden vom ${esc(U.fShort(t.start))} bis ${esc(U.fDate(t.end))}:</p>
+    ${routes.length ? `<label class="check-row"><input type="checkbox" id="tlRoutes" checked><span><b>${plural(routes.length, 'Tagesroute', 'Tagesrouten')}</b> · ${U.fKm(routes.reduce((a, r) => a + r.km, 0))} insgesamt</span></label>` : ''}
+    ${list.length ? `<h4 class="sub">Besuchte Orte</h4><p class="hint" style="margin-bottom:8px">Hake an, was ins Journal soll, und gib den Orten Namen. Vorschläge kommen von OpenStreetMap.</p>
+    ${list.map((x, i) => `<div class="tl-row"><input type="checkbox" id="tl${i}" ${x.hotel ? '' : 'checked'} aria-label="Ort übernehmen"><div><input class="tl-name" id="tln${i}" placeholder="${x.name ? '' : 'Name wird gesucht …'}" value="${esc(x.name || '')}" aria-label="Name des Ortes"><small>${esc(when(x))}${x.hotel ? ' · bei deiner Unterkunft' : ''}</small></div></div>`).join('')}` : ''}
+    <p class="hint" style="margin-top:14px">Die Datei wird nur auf deinem Handy ausgewertet.</p>
+  </div><div class="sheet-foot"><button class="btn" data-act="closeSheet">Abbrechen</button><button class="btn primary" id="tlGo">Importieren</button></div>`);
+  for (const i of list.keys()) $('#tln' + i, s.el).addEventListener('input', e => { e.target.dataset.touched = 1; });
+  // Namen nacheinander nachschlagen (höchstens 1 Anfrage pro Sekunde)
+  (async () => {
+    for (const [i, x] of list.entries()) {
+      if (!s.el.isConnected) return;
+      if (x.name) continue;
+      const r = await U.reverseGeocode(x.lat, x.lng);
+      const inp = $('#tln' + i, s.el);
+      if (r) { x.cat = U.guessCategory(r.category, r.type); x.address = r.label; if (inp && !inp.dataset.touched && !inp.value) inp.value = r.name || r.label.split(',').slice(0, 2).join(',').trim(); }
+      if (inp) inp.placeholder = 'Name eingeben';
+      await new Promise(res => setTimeout(res, 1100));
+    }
+  })();
+  $('#tlGo', s.el).onclick = async () => {
+    let nr = 0, np = 0;
+    if (routes.length && $('#tlRoutes', s.el)?.checked) for (const r of routes) {
+      await db.put('routes', { id: U.uid(), tripId: t.id, name: `Zeitachse · ${U.fWeek(r.day)}`, date: r.day, points: r.pts, source: 'timeline', tlDay: r.day, color: ROUTE_COLORS[(D.routes.length + nr) % ROUTE_COLORS.length], distance: r.km, duration: 0 });
+      nr++;
+    }
+    for (const [i, x] of list.entries()) {
+      if (!$('#tl' + i, s.el)?.checked) continue;
+      const name = $('#tln' + i, s.el).value.trim() || 'Besuchter Ort';
+      await db.put('places', { id: U.uid(), tripId: t.id, name, cat: x.cat, status: 'visited', date: U.dateStr(new Date(x.start)), lat: x.lat, lng: x.lng, address: x.address || '', notes: `Laut Google-Zeitachse: ${when(x)}`, comments: [], source: 'timeline' });
+      np++;
+    }
+    closeSheet(s); persistOnce();
+    toast(`Importiert: ${plural(nr, 'Route', 'Routen')}, ${plural(np, 'Ort', 'Orte')}`, 4000);
+    refresh();
+  };
+}
+
 // ---------- Backup ----------
 async function exportBackup() {
   toast('Backup wird erstellt …', 60000);
@@ -1071,7 +1141,7 @@ async function openSettings() {
 
 function openQuickAdd() {
   const recHere = rec.active;
-  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['voiceEntry', 'mic', 'Per Sprache'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren']];
+  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['voiceEntry', 'mic', 'Per Sprache'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren'], ['importTimeline', 'map', 'Google-Zeitachse']];
   openSheet(`${head('Hinzufügen')}<div class="sheet-body"><div class="quick">${items.map(([a, i, l]) => `<button class="q" data-act="${a}" data-close="1">${ico(i)}<span>${l}</span></button>`).join('')}</div></div>`);
 }
 
@@ -1193,6 +1263,7 @@ const A = {
     }
     if (n) { toast(`${plural(n, 'Route', 'Routen')} importiert`); refresh(); }
   }),
+  importTimeline: () => pickFiles('', false).then(([f]) => f && importTimeline(f)),
   routeMenu: ({ id }) => {
     const r = D.routes.find(x => x.id === id); if (!r) return;
     openSheet(`${head(r.name)}<div class="sheet-body"><p class="muted">${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''} · ${r.points.length} Punkte</p><div class="btns"><button class="btn sea" data-act="routeShow" data-id="${esc(id)}">${ico('map', 'sm')} Auf der Karte</button><button class="btn" data-act="routeEdit" data-id="${esc(id)}">${ico('edit', 'sm')} Bearbeiten</button><button class="btn" data-act="routeExport" data-id="${esc(id)}">${ico('share', 'sm')} GPX exportieren</button></div></div>`);
