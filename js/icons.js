@@ -42,6 +42,7 @@ const P = {
   act: 'M5 21V4M5 4h12l-2.5 4.5L17 13H5',
   nature: 'M5 20c0-9 6-15 15-15 0 9-6 15-14 15M5 20l7.5-7.5',
   hotel: 'M3 19V6M3 15h18v4M21 15v-2.5a3 3 0 0 0-3-3h-7V15M7 12.5a2 2 0 1 0 0-.01',
+  fuel: 'M4 21V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v16M3 21h12M4 10h10M14 8h2.5A1.5 1.5 0 0 1 18 9.5V17a1.5 1.5 0 0 0 3 0V8l-3-3',
   other: 'M12 21s-7-6.3-7-11.5a7 7 0 0 1 14 0C19 14.7 12 21 12 21z',
   bed: 'M3 19V6M3 15h18v4M21 15v-2.5a3 3 0 0 0-3-3h-7V15M7 12.5a2 2 0 1 0 0-.01'
 };
@@ -58,6 +59,7 @@ export const CATS = {
   act: { label: 'Aktivität', color: '#e09a12' },
   shop: { label: 'Shopping', color: '#cc3f78' },
   hotel: { label: 'Hotel & Unterkunft', color: '#0b4f6c' },
+  fuel: { label: 'Tankstelle', color: '#374fb0' },
   other: { label: 'Sonstiges', color: '#5c6f7e' }
 };
 export const HOTEL_COLOR = '#0b4f6c';
