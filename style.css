@@ -463,3 +463,4 @@ main.tab-review { padding-bottom: calc(var(--nav) + 30px); }
   body { background: #fff !important; }
   main.tab-review { padding: 0; }
 }
+.wx-day .wx-s { color: #b7791f; }

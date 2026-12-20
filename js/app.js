@@ -578,9 +578,14 @@ function packSection(t) {
 function weatherLoc(d) {
   const h = d.hotels.find(x => x.lat != null);
   if (h) return [h.lat, h.lng];
-  if (d.t.center) return d.t.center;
-  const p = d.places.find(x => x.lat != null);
-  return p ? [p.lat, p.lng] : null;
+  // sonst: der besuchte Ort, der am nächsten an der Mitte aller Orte liegt (meist näher an der Küste als der Kartenmittelpunkt)
+  const ps = d.places.filter(x => x.lat != null && x.status !== 'wish');
+  if (ps.length) {
+    const c = [ps.reduce((a, x) => a + x.lat, 0) / ps.length, ps.reduce((a, x) => a + x.lng, 0) / ps.length];
+    const m = ps.reduce((best, x) => U.dist([x.lat, x.lng], c) < U.dist([best.lat, best.lng], c) ? x : best);
+    return [m.lat, m.lng];
+  }
+  return d.t.center || null;
 }
 let wxBusy = false;
 const wxFail = {};
@@ -592,8 +597,8 @@ async function updateWeather(d) {
     const days = await W.fetchWeather(loc[0], loc[1], d.t.start, d.t.end);
     const t = await db.get('trips', d.t.id);
     if (!t) return;
-    const same = t.weather && Math.abs(t.weather.lat - loc[0]) <= 0.05 && Math.abs(t.weather.lng - loc[1]) <= 0.05;
-    t.weather = { lat: loc[0], lng: loc[1], at: Date.now(), days: { ...(same ? t.weather.days : {}), ...days } };
+    const same = t.weather?.v === W.WX_VERSION && Math.abs(t.weather.lat - loc[0]) <= 0.05 && Math.abs(t.weather.lng - loc[1]) <= 0.05;
+    t.weather = { v: W.WX_VERSION, lat: loc[0], lng: loc[1], at: Date.now(), days: { ...(same ? t.weather.days : {}), ...days } };
     await db.raw('trips', t); // ohne updatedAt: Wetter zählt nicht als Bearbeitung
     if (D?.t.id === t.id) { D.t.weather = t.weather; if (!sheets.length && !LB) refresh(); }
   } catch (e) { console.warn(e); wxFail[d.t.id] = Date.now(); } finally { wxBusy = false; }
@@ -615,8 +620,8 @@ function weatherSection(d) {
   if (!days.some(x => w[x])) return weatherLoc(d) && navigator.onLine ? `<section class="sec"><div class="sec-head"><h2>Wetter</h2></div><div class="card"><p class="muted" style="margin:0">Wetter wird geladen …</p></div></section>` : '';
   const sum = wxSummary(t);
   return `<section class="sec"><div class="sec-head"><h2>Wetter</h2></div>${sum ? `<p class="muted small" style="margin:-4px 0 10px;font-weight:700">${esc(sum)}</p>` : ''}
-  <div class="wx">${days.map(x => { const v = w[x]; return `<div class="wx-day${x === td ? ' today' : ''}${v?.fc ? ' fc' : ''}" title="${esc(v ? W.wLong(v) : '')}"><span class="wx-d">${esc(x === td ? 'Heute' : wkDay(x))}</span><span class="wx-i">${v ? W.wInfo(v.c).icon : '·'}</span><b>${v ? Math.round(v.max) + '°' : '–'}</b><small>${v ? Math.round(v.min) + '°' : ''}</small>${v && v.rain >= 0.5 ? `<small class="wx-r">${U.num(v.rain, 1)} mm</small>` : ''}</div>`; }).join('')}</div>
-  <p class="hint" style="margin-top:6px">${d.hotels.some(x => x.lat != null) ? 'Am Ort deiner Unterkunft' : 'Am Reiseziel'} · ${days.some(x => w[x]?.fc) ? 'Vorhersage wird automatisch aktualisiert' : 'gemessene Werte'} · Daten: Open-Meteo</p></section>`;
+  <div class="wx">${days.map(x => { const v = w[x]; return `<div class="wx-day${x === td ? ' today' : ''}${v?.fc ? ' fc' : ''}" title="${esc(v ? W.wLong(v) : '')}"><span class="wx-d">${esc(x === td ? 'Heute' : wkDay(x))}</span><span class="wx-i">${v ? W.wInfo(v.c).icon : '·'}</span><b>${v ? Math.round(v.max) + '°' : '–'}</b><small>${v ? Math.round(v.min) + '°' : ''}</small>${v?.sun != null ? `<small class="wx-s">☀ ${String(Math.round(v.sun)).replace('.', ',')} h</small>` : ''}${v && v.rain >= 0.5 ? `<small class="wx-r">${U.num(v.rain, 1)} mm</small>` : ''}</div>`; }).join('')}</div>
+  <p class="hint" style="margin-top:6px">${d.hotels.some(x => x.lat != null) ? 'Am Ort deiner Unterkunft' : 'Ohne Hotel-Standort: an einem eurer Orte – trag die Lage deiner Unterkunft ein, dann wird es genauer'} · ${days.some(x => w[x]?.fc) ? 'Vorhersage wird automatisch aktualisiert' : 'gemessene Werte'} · Daten: Open-Meteo</p></section>`;
 }
 
 // ---------- Mietwagen ----------
