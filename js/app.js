@@ -243,6 +243,38 @@ async function renderHome(my) {
   }
 }
 
+// ---------- Gleichnamige Orte unterscheiden (z. B. zwei Eurospar) ----------
+const normName = n => (n || '').trim().toLowerCase();
+function placeSuffix(p, d = D) {
+  const grp = (d?.places || []).filter(x => normName(x.name) === normName(p.name));
+  if (grp.length < 2) return '';
+  const a = p.area || {};
+  for (const k of ['town', 'quarter', 'street'])
+    if (a[k] && grp.filter(x => x.area?.[k] === a[k]).length === 1) return k === 'town' ? a.town : [a.town, a[k]].filter(Boolean).join(', ');
+  const fromAddr = (p.address || '').split(',').map(x => x.trim()).filter(x => x && normName(x) !== normName(p.name) && !/^\d+\w?$/.test(x)).slice(0, 2).join(', ');
+  return fromAddr || a.town || `Nr. ${grp.indexOf(p) + 1}`;
+}
+const pLabel = (p, d = D) => { const s = placeSuffix(p, d); return s ? `${p.name} · ${s}` : p.name; };
+const areaFresh = p => p.area && Math.abs(p.area.lat - p.lat) < 1e-5 && Math.abs(p.area.lng - p.lng) < 1e-5;
+const areaTried = new Set();
+let areaBusy = false;
+// Für gleichnamige Orte im Hintergrund Ort/Straße nachschlagen (max. 1 Anfrage pro Sekunde)
+async function fillAreas(d) {
+  if (areaBusy || !navigator.onLine) return;
+  const todo = d.places.filter(p => p.lat != null && !areaFresh(p) && !areaTried.has(p.id) && d.places.some(x => x !== p && normName(x.name) === normName(p.name)));
+  if (!todo.length) return;
+  areaBusy = true; let changed = false;
+  try {
+    for (const p of todo) {
+      areaTried.add(p.id);
+      const r = await U.reverseGeocode(p.lat, p.lng);
+      if (r?.area) { p.area = { ...r.area, lat: p.lat, lng: p.lng }; const o = await db.get('places', p.id); if (o) { o.area = p.area; await db.put('places', o); } changed = true; }
+      await new Promise(res => setTimeout(res, 1100));
+    }
+  } finally { areaBusy = false; }
+  if (changed && D === d && !sheets.length) refresh();
+}
+
 // ---------- Reise ----------
 async function loadTrip(id) {
   const t = await db.get('trips', id);
@@ -258,6 +290,7 @@ async function renderTrip(my) {
   if (my !== renderId) return;
   if (!d) { location.hash = ''; return; }
   D = d;
+  fillAreas(d);
   const tab = TABS.some(x => x[0] === route.tab) ? route.tab : 'overview';
   const view = VIEWS[tab](d);
   document.body.className = 'trip';
@@ -323,7 +356,7 @@ function hotelCard(h, d) {
   </article>`;
 }
 function personRow(p, d) {
-  const where = p.hotelId ? d.hotels.find(h => h.id === p.hotelId)?.name : p.placeId ? d.places.find(x => x.id === p.placeId)?.name : '';
+  const where = p.hotelId ? d.hotels.find(h => h.id === p.hotelId)?.name : p.placeId ? (x => x && pLabel(x, d))(d.places.find(x => x.id === p.placeId)) : '';
   const info = [p.role, where].filter(Boolean).join(' · ');
   return `<div class="person" data-act="editPerson" data-id="${esc(p.id)}" role="button" tabindex="0"><span class="avatar">${esc(initials(p.name))}</span><div><b>${esc(p.name)}</b>${info ? `<p>${esc(info)}</p>` : ''}${p.contact ? `<p>${esc(p.contact)}</p>` : ''}${p.note ? `<p>${esc(p.note)}</p>` : ''}</div></div>`;
 }
@@ -359,7 +392,7 @@ function expenseSection(d, tot) {
   return `<section class="sec"><div class="sec-head"><h2>Ausgaben</h2><button class="btn sm" data-act="addExpense">${ico('plus', 'sm')} Ausgabe</button></div><div class="card">
   ${m ? `<div class="big-num">${U.money(m.sum, m.cur)}</div>${tot.list.slice(1).map(g => `<p class="muted small" style="margin:4px 0 0">und ${U.money(g.sum, g.cur)}</p>`).join('')}
     <div class="bars">${Object.entries(m.cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div class="bar-row"><span>${esc(EXP_CATS[k] || k)}</span><div class="track"><i style="width:${(v / max * 100).toFixed(1)}%"></i></div><span class="amt">${U.money(v, m.cur, 0)}</span></div>`).join('')}</div>
-    <ul class="rows">${shown.map(e => `<li class="click" data-act="editExpense" data-id="${esc(e.id)}"><div class="grow">${esc(e.title)}<small>${esc([U.fShort(e.date), EXP_CATS[e.cat], e.placeId && d.places.find(p => p.id === e.placeId)?.name].filter(Boolean).join(' · '))}</small></div><span class="amt">${U.money(e.amount, e.currency)}</span></li>`).join('')}</ul>
+    <ul class="rows">${shown.map(e => `<li class="click" data-act="editExpense" data-id="${esc(e.id)}"><div class="grow">${esc(e.title)}<small>${esc([U.fShort(e.date), EXP_CATS[e.cat], e.placeId && (x => x && pLabel(x, d))(d.places.find(p => p.id === e.placeId))].filter(Boolean).join(' · '))}</small></div><span class="amt">${U.money(e.amount, e.currency)}</span></li>`).join('')}</ul>
     ${items.length > 5 ? `<button class="btn sm ghost" data-act="expAll">${ui.expAll ? 'Weniger anzeigen' : `Alle ${items.length} anzeigen`}</button>` : ''}`
     : '<p class="muted" style="margin:0">Essen, Mietwagen, Ausflüge – trag Ausgaben mit Betrag und Kategorie ein und sieh, wofür das Geld weg ist.</p>'}
   </div></section>`;
@@ -382,7 +415,7 @@ VIEWS.map = d => {
   };
 };
 function placePopup(p) {
-  return `<b>${esc(p.name)}</b><br><span class="muted">${esc((CATS[p.cat] || CATS.other).label)}${p.status === 'wish' ? ' · Wunschliste' : ''}</span>${p.rating ? '<br>' + stars(p.rating) : ''}<br><button class="btn sm sea" data-act="place" data-id="${esc(p.id)}">Details</button>`;
+  return `<b>${esc(pLabel(p))}</b><br><span class="muted">${esc((CATS[p.cat] || CATS.other).label)}${p.status === 'wish' ? ' · Wunschliste' : ''}</span>${p.rating ? '<br>' + stars(p.rating) : ''}<br><button class="btn sm sea" data-act="place" data-id="${esc(p.id)}">Details</button>`;
 }
 function mapViews() { try { return JSON.parse(localStorage.getItem('rj.mapview')) || {}; } catch { return {}; } }
 function saveMapView(id, v) { const all = mapViews(); all[id] = v; try { localStorage.setItem('rj.mapview', JSON.stringify(all)); } catch { /* voll */ } }
@@ -392,7 +425,7 @@ function buildTripMap(d) {
   const m = makeMap(el, { center: d.t.center || [28.4, -14.0], zoom: d.t.center ? 10 : 3 });
   maps.push(m); tripMap = m;
   const g = { Orte: L.featureGroup(), Unterkunft: L.featureGroup(), Routen: L.featureGroup(), Fotos: L.featureGroup() };
-  for (const p of d.places) if (p.lat != null) L.marker([p.lat, p.lng], { icon: pinIcon(p.cat, { wish: p.status === 'wish' }), title: p.name }).bindPopup(placePopup(p)).addTo(g.Orte);
+  for (const p of d.places) if (p.lat != null) L.marker([p.lat, p.lng], { icon: pinIcon(p.cat, { wish: p.status === 'wish' }), title: pLabel(p) }).bindPopup(placePopup(p)).addTo(g.Orte);
   for (const h of d.hotels) if (h.lat != null) L.marker([h.lat, h.lng], { icon: pinIcon(null, { hotel: true }), zIndexOffset: 500, title: h.name }).bindPopup(`<b>${esc(h.name)}</b>${h.room ? `<br>Zimmer ${esc(h.room)}` : ''}${h.address ? `<br><span class="muted">${esc(h.address)}</span>` : ''}`).addTo(g.Unterkunft);
   const lines = {};
   for (const r of d.routes) if (r.points?.length > 1) lines[r.id] = L.polyline(r.points.map(p => [p[0], p[1]]), { color: r.color || ROUTE_COLORS[0], weight: 5, opacity: .85 }).bindPopup(`<b>${esc(r.name)}</b><br>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}`).addTo(g.Routen);
@@ -442,12 +475,12 @@ function drawPlaces() {
   const q = ui.placeQuery.trim().toLowerCase();
   const f = ui.placeFilter;
   const list = d.places.filter(p => (f === 'all' || (f === 'visited' && p.status !== 'wish') || (f === 'wish' && p.status === 'wish') || (f === 'fav' && p.fav) || p.cat === f)
-    && (!q || [p.name, p.notes, p.prices, p.address].some(x => (x || '').toLowerCase().includes(q))))
+    && (!q || [p.name, p.notes, p.prices, p.address, p.area?.town].some(x => (x || '').toLowerCase().includes(q))))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.createdAt - a.createdAt);
   $('#placeList').innerHTML = list.length ? list.map(p => {
     const c = CATS[p.cat] || CATS.other;
     const ph = d.photos.find(x => x.placeId === p.id);
-    return `<article class="place" data-act="place" data-id="${esc(p.id)}" role="button" tabindex="0"><span class="cat-ico${p.status === 'wish' ? ' wish' : ''}" style="--c:${c.color}">${ico(CATS[p.cat] ? p.cat : 'other')}</span><div><h3>${p.fav ? `<span class="fav">${ico('heart', 'sm fill')}</span> ` : ''}${esc(p.name)}</h3><p>${esc([c.label, p.date && U.fShort(p.date), p.status === 'wish' && 'Wunschliste'].filter(Boolean).join(' · '))}</p>${p.rating ? stars(p.rating) : ''}${p.prices ? `<p>${esc(p.prices)}</p>` : ''}</div>${ph ? `<img class="ph" src="${purl(ph)}" alt="">` : ''}</article>`;
+    return `<article class="place" data-act="place" data-id="${esc(p.id)}" role="button" tabindex="0"><span class="cat-ico${p.status === 'wish' ? ' wish' : ''}" style="--c:${c.color}">${ico(CATS[p.cat] ? p.cat : 'other')}</span><div><h3>${p.fav ? `<span class="fav">${ico('heart', 'sm fill')}</span> ` : ''}${esc(p.name)}${placeSuffix(p) ? ` <span class="name-sub">${esc(placeSuffix(p))}</span>` : ''}</h3><p>${esc([c.label, p.date && U.fShort(p.date), p.status === 'wish' && 'Wunschliste'].filter(Boolean).join(' · '))}</p>${p.rating ? stars(p.rating) : ''}${p.prices ? `<p>${esc(p.prices)}</p>` : ''}</div>${ph ? `<img class="ph" src="${purl(ph)}" alt="">` : ''}</article>`;
   }).join('') : d.places.length ? '<p class="empty">Keine Orte für diesen Filter.</p>'
     : `<div class="empty">${ico('pin')}<h2>Eure Lieblingsorte</h2><p>Restaurants, Strände, Aussichtspunkte – mit Bewertung, Preisen, Notizen und Fotos. Orte, die ihr noch besuchen wollt, kommen auf die Wunschliste.</p><button class="btn primary" data-act="addPlace">${ico('plus')} Ersten Ort speichern</button></div>`;
 }
@@ -510,7 +543,7 @@ async function openPlace(id) {
   const photos = (await db.byTrip('photos', p.tripId)).filter(x => x.placeId === p.id).sort((a, b) => a.takenAt - b.takenAt);
   const people = D ? D.people.filter(x => x.placeId === p.id) : [];
   const c = CATS[p.cat] || CATS.other;
-  const s = openSheet(`${head(p.name)}<div class="sheet-body detail">
+  const s = openSheet(`${head(pLabel(p))}<div class="sheet-body detail">
     ${p.lat != null ? '<div class="detail-map" id="pmap"></div>' : ''}
     <div class="meta"><span class="chip" style="background:${c.color};color:#fff">${ico(CATS[p.cat] ? p.cat : 'other', 'sm')} ${esc(c.label)}</span>${p.status === 'wish' ? '<span class="chip">Wunschliste</span>' : ''}${p.fav ? `<span class="chip">${ico('heart', 'sm fill')} Favorit</span>` : ''}${p.date ? `<span class="chip">${ico('cal', 'sm')} ${esc(U.fWeek(p.date))}</span>` : ''}</div>
     ${p.rating ? stars(p.rating) : ''}
@@ -536,7 +569,7 @@ async function openPlace(id) {
 function openLightbox(list, id) {
   closeLightbox();
   if (!list.length) return;
-  const pname = pid => D?.places.find(p => p.id === pid)?.name;
+  const pname = pid => { const p = D?.places.find(p => p.id === pid); return p && pLabel(p); };
   const el = document.createElement('div');
   el.className = 'lb'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Fotos'); el.tabIndex = -1;
   el.innerHTML = `<div class="lb-top"><button class="icon-btn" data-act="lbClose" aria-label="Schließen">${ico('close')}</button><span id="lbN"></span><button class="icon-btn" data-act="lbComments" aria-label="Kommentare">${ico('chat')}</button><button class="icon-btn" data-act="lbEdit" aria-label="Foto bearbeiten">${ico('edit')}</button></div>
@@ -685,7 +718,7 @@ function setLoc(lat, lng, fly, reverse) {
   if (reverse && FORM.onReverse) { const ctx = FORM; U.reverseGeocode(lat, lng).then(r => { if (r && FORM === ctx) ctx.onReverse(r); }); }
 }
 
-const placeOpts = () => [['', '—'], ...(D?.places || []).map(p => [p.id, p.name])];
+const placeOpts = () => [['', '—'], ...(D?.places || []).map(p => [p.id, pLabel(p)])];
 
 function tripForm(t) {
   const cover = t?.coverId && D?.photos.find(p => p.id === t.coverId);
@@ -1052,7 +1085,7 @@ async function importTimeline(file) {
     <p>Gefunden vom ${esc(U.fShort(t.start))} bis ${esc(U.fDate(t.end))}:</p>
     ${routes.length ? `<label class="check-row"><input type="checkbox" id="tlRoutes" checked><span><b>${plural(routes.length, 'Tagesroute', 'Tagesrouten')}</b> · ${U.fKm(routes.reduce((a, r) => a + r.km, 0))} insgesamt</span></label>` : ''}
     ${list.length ? `<h4 class="sub">Besuchte Orte</h4><p class="hint" style="margin-bottom:8px">Hake an, was ins Journal soll, und gib den Orten Namen. Vorschläge kommen von OpenStreetMap.</p>
-    ${list.map((x, i) => `<div class="tl-row"><input type="checkbox" id="tl${i}" ${x.hotel ? '' : 'checked'} aria-label="Ort übernehmen"><div><input class="tl-name" id="tln${i}" placeholder="${x.name ? '' : 'Name wird gesucht …'}" value="${esc(x.name || '')}" aria-label="Name des Ortes"><small>${esc(when(x))}${x.hotel ? ' · bei deiner Unterkunft' : ''}</small></div></div>`).join('')}` : ''}
+    ${list.map((x, i) => `<div class="tl-row"><input type="checkbox" id="tl${i}" ${x.hotel ? '' : 'checked'} aria-label="Ort übernehmen"><div><input class="tl-name" id="tln${i}" placeholder="${x.name ? '' : 'Name wird gesucht …'}" value="${esc(x.name || '')}" aria-label="Name des Ortes"><small id="tls${i}">${esc(when(x))}${x.hotel ? ' · bei deiner Unterkunft' : ''}</small></div></div>`).join('')}` : ''}
     <p class="hint" style="margin-top:14px">Die Datei wird nur auf deinem Handy ausgewertet.</p>
   </div><div class="sheet-foot"><button class="btn" data-act="closeSheet">Abbrechen</button><button class="btn primary" id="tlGo">Importieren</button></div>`);
   for (const i of list.keys()) $('#tln' + i, s.el).addEventListener('input', e => { e.target.dataset.touched = 1; });
@@ -1063,7 +1096,7 @@ async function importTimeline(file) {
       if (x.name) continue;
       const r = await U.reverseGeocode(x.lat, x.lng);
       const inp = $('#tln' + i, s.el);
-      if (r) { x.cat = U.guessCategory(r.category, r.type); x.address = r.label; if (inp && !inp.dataset.touched && !inp.value) inp.value = r.name || r.label.split(',').slice(0, 2).join(',').trim(); }
+      if (r) { x.cat = U.guessCategory(r.category, r.type); x.address = r.label; x.area = r.area; const sm = $('#tls' + i, s.el); if (sm && r.area?.town) sm.textContent = `${r.area.town} · ${sm.textContent}`; if (inp && !inp.dataset.touched && !inp.value) inp.value = r.name || r.label.split(',').slice(0, 2).join(',').trim(); }
       if (inp) inp.placeholder = 'Name eingeben';
       await new Promise(res => setTimeout(res, 1100));
     }
@@ -1077,7 +1110,7 @@ async function importTimeline(file) {
     for (const [i, x] of list.entries()) {
       if (!$('#tl' + i, s.el)?.checked) continue;
       const name = $('#tln' + i, s.el).value.trim() || 'Besuchter Ort';
-      await db.put('places', { id: U.uid(), tripId: t.id, name, cat: x.cat, status: 'visited', date: U.dateStr(new Date(x.start)), lat: x.lat, lng: x.lng, address: x.address || '', notes: `Laut Google-Zeitachse: ${when(x)}`, comments: [], source: 'timeline' });
+      await db.put('places', { id: U.uid(), tripId: t.id, name, cat: x.cat, status: 'visited', date: U.dateStr(new Date(x.start)), lat: x.lat, lng: x.lng, address: x.address || '', ...(x.area ? { area: { ...x.area, lat: x.lat, lng: x.lng } } : {}), notes: `Laut Google-Zeitachse: ${when(x)}`, comments: [], source: 'timeline' });
       np++;
     }
     closeSheet(s); persistOnce();

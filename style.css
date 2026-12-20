@@ -413,3 +413,4 @@ button.chip.on { background: var(--sea2); border-color: var(--sea2); color: #fff
 .tl-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
 .pick-chips { margin: -6px 0 18px; gap: 6px; }
 .pick-chips .chip { min-height: 32px; padding: 4px 11px; font-size: 13px; }
+.name-sub { font-family: var(--sans); font-weight: 700; font-size: .78em; color: var(--muted); white-space: nowrap; }

@@ -98,18 +98,27 @@ export function parseLocation(text) {
 }
 
 // Ortssuche über OpenStreetMap (Nominatim)
+// Ort, Viertel und Straße aus einer Nominatim-Adresse
+export function areaOf(a) {
+  if (!a) return null;
+  return {
+    town: a.town || a.village || a.city || a.municipality || a.hamlet || '',
+    quarter: a.suburb || a.neighbourhood || a.quarter || a.city_district || '',
+    street: [a.road || a.pedestrian || a.square || a.footway || '', a.house_number || ''].filter(Boolean).join(' ')
+  };
+}
 export async function geocode(q, viewbox = '') {
-  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=de&q=${encodeURIComponent(q)}${viewbox ? `&viewbox=${viewbox}` : ''}`;
+  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=6&accept-language=de&q=${encodeURIComponent(q)}${viewbox ? `&viewbox=${viewbox}` : ''}`;
   const r = await fetch(u, { headers: { Accept: 'application/json' } });
   if (!r.ok) throw new Error('Suche nicht erreichbar');
-  return (await r.json()).map(x => ({ name: x.name || x.display_name.split(',')[0], label: x.display_name, lat: +x.lat, lng: +x.lon }));
+  return (await r.json()).map(x => ({ name: x.name || x.display_name.split(',')[0], label: x.display_name, lat: +x.lat, lng: +x.lon, area: areaOf(x.address) }));
 }
 export async function reverseGeocode(lat, lng) {
   try {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=de&lat=${lat}&lon=${lng}`);
     if (!r.ok) return null;
     const x = await r.json();
-    return { name: x.name || '', label: x.display_name || '', category: x.category || '', type: x.type || '' };
+    return { name: x.name || '', label: x.display_name || '', category: x.category || '', type: x.type || '', area: areaOf(x.address) };
   } catch { return null; }
 }
 
