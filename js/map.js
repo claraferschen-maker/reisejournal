@@ -26,9 +26,9 @@ export function makeMap(el, { center = [28.4, -14.0], zoom = 9, layers = true } 
   return m;
 }
 
-export function pinIcon(cat, { wish = false, hotel = false, label = '' } = {}) {
-  const color = hotel ? HOTEL_COLOR : (CATS[cat] || CATS.other).color;
-  const icon = hotel ? 'bed' : (CATS[cat] ? cat : 'other');
+export function pinIcon(cat, { wish = false, hotel = false, label = '', icon: ic = '', color: col = '' } = {}) {
+  const color = col || (hotel ? HOTEL_COLOR : (CATS[cat] || CATS.other).color);
+  const icon = ic || (hotel ? 'bed' : (CATS[cat] ? cat : 'other'));
   return L.divIcon({
     className: 'rj-pin-wrap',
     html: `<div class="rj-pin${wish ? ' wish' : ''}" style="--c:${color}"><span>${ico(icon)}</span></div>${label ? `<b class="rj-pin-label">${esc(label)}</b>` : ''}`,

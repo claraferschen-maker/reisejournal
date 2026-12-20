@@ -6,6 +6,7 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 
 - **Reisen vorab anlegen** mit Reiseziel, Zeitraum, Mitreisenden, Titelbild und **Live-Countdown** bis zur Abreise (optional mit Abflugzeit)
 - **Unterkünfte**: Adresse und Lage auf der Karte, Check-in/-out, Zimmernummer, Buchungsnummer, Telefon, WLAN, Bewertung, Notizen
+- **Mietwagen**: Kennzeichen, Abholung und Rückgabe, Tankregel, Versicherung, Schadensfotos bei Übernahme und „Hier geparkt“ mit Fußweg zurück zum Auto
 - **Menschen**: Personal und Bekanntschaften mit Namen, Rolle, Kontakt und Notiz, zugeordnet zu Hotel oder Ort
 - **Orte & Pins**: Restaurants, Bars, Strände, Aussichtspunkte usw. mit Kategorie, Bewertung, Preisen, Notizen, Fotos, Kommentaren und Wunschliste. Pins setzt du per Tipp auf die Karte, per Ortssuche, über deinen GPS-Standort oder mit einem eingefügten Google-Maps-Link
 - **Karte** (Straßenkarte und Satellit) mit allen Orten, Hotels, Routen und Fotos mit Standort
@@ -15,7 +16,10 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 - **Per Sprache:** Einträge diktieren (der Text wird automatisch aufgeräumt: „äh“, Wiederholungen, Satzzeichen, Großschreibung am Satzanfang) oder Sprachnotizen aufnehmen und später anhören
 - **Fotos**: werden verkleinert gespeichert und nach Tagen sortiert. Fotos mit GPS-Daten landen automatisch auf der Karte
 - **Ausgaben** nach Kategorie, auch in mehreren Währungen
-- **Packliste & To-dos**
+- **Wetter** automatisch für jeden Reisetag (Vorhersage ca. 2 Wochen vorher, danach gemessene Werte; Daten von Open-Meteo, ohne Schlüssel)
+- **Packliste & To-dos** mit Vorlagen (Strand, Stadt, Wandern oder eigene)
+- **Reise-Rückblick**: Karte, Lieblingsorte, Wetter und jeder Tag auf einer Seite – als PDF speichern oder als einzelne HTML-Datei teilen (ohne Zimmer-, Buchungs- und Telefonnummern)
+- **„Heute vor einem Jahr“**: Erinnerungen an Fotos, Einträge und Orte vom gleichen Tag auf der Startseite
 - **Backup** als ZIP-Datei (inklusive Fotos), mit dem du alles auch auf ein anderes Gerät übertragen kannst
 
 ## Daten und Datenschutz

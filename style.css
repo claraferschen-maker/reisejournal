@@ -414,3 +414,52 @@ button.chip.on { background: var(--sea2); border-color: var(--sea2); color: #fff
 .pick-chips { margin: -6px 0 18px; gap: 6px; }
 .pick-chips .chip { min-height: 32px; padding: 4px 11px; font-size: 13px; }
 .name-sub { font-family: var(--sans); font-weight: 700; font-size: .78em; color: var(--muted); white-space: nowrap; }
+
+/* ---------- Rückblick-Teaser, Wetter, Mietwagen, Erinnerungen ---------- */
+.i.fwd { transform: rotate(180deg); }
+.rv-teaser { display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 14px 16px; border-radius: var(--r); color: #fff; text-decoration: none; background: linear-gradient(120deg, var(--sea), var(--sea2)); box-shadow: var(--shadow); }
+.rv-teaser > div { flex: 1; min-width: 0; }
+.rv-teaser b { display: block; font: 600 19px/1.2 var(--serif); }
+.rv-teaser span { font-size: 14px; opacity: .92; }
+.rv-spark { width: 44px; height: 44px; flex: none; border-radius: 14px; display: grid; place-items: center; background: rgba(255, 255, 255, .2); }
+.rv-spark .i { fill: #ffe08a; stroke: #ffe08a; }
+
+.wx { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; scroll-snap-type: x proximity; }
+.wx-day { flex: none; min-width: 66px; text-align: center; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 8px 6px; scroll-snap-align: start; box-shadow: var(--shadow); }
+.wx-day.today { border-color: var(--sea2); box-shadow: 0 0 0 2px var(--sea2) inset; }
+.wx-day.fc .wx-d::after { content: ' *'; color: var(--muted); }
+.wx-d { display: block; font-size: 12px; color: var(--muted); font-weight: 700; white-space: nowrap; }
+.wx-i { display: block; font-size: 26px; line-height: 1.25; }
+.wx-day b { display: block; font: 600 18px/1.1 var(--serif); }
+.wx-day small { display: block; font-size: 12px; color: var(--muted); }
+.wx-day .wx-r { color: #1d6fb8; }
+.wx-chip { margin-left: auto; font-size: 14px; font-weight: 700; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
+
+.card.empty.slim { padding: 16px; }
+.card.empty.slim p { margin: 0 0 12px; }
+.car-ico { background: #2563eb !important; }
+.plate { font-family: ui-monospace, 'Roboto Mono', monospace !important; font-size: 28px !important; color: var(--ink) !important; background: #fff; border: 2px solid #1f2937; border-left: 14px solid #1d4ed8; border-radius: 8px; padding: 4px 12px; letter-spacing: .06em; }
+.park { display: flex; gap: 12px; align-items: center; margin-top: 14px; padding: 10px 12px; border-radius: 16px; background: var(--soft); }
+.park p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
+.park-ico { width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center; background: #2563eb; color: #fff; font: 700 20px var(--sans); }
+
+.memory { display: block; color: inherit; text-decoration: none; }
+.mem-head { display: flex; gap: 12px; align-items: center; }
+.mem-head b { display: block; font: 600 19px/1.2 var(--serif); }
+.mem-head small { color: var(--muted); }
+.mem-ico { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 18%, var(--card)); color: var(--accent); }
+.mem-ph { display: grid; gap: 4px; margin-top: 12px; grid-template-columns: repeat(4, 1fr); border-radius: 14px; overflow: hidden; }
+.mem-ph.n1 { grid-template-columns: 1fr; } .mem-ph.n2 { grid-template-columns: 1fr 1fr; } .mem-ph.n3 { grid-template-columns: repeat(3, 1fr); }
+.mem-ph img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.mem-ph.n1 img { aspect-ratio: 16 / 9; }
+.mem-txt { margin: 10px 0 6px; }
+
+/* Rückblick in der App */
+main.tab-review { padding-bottom: calc(var(--nav) + 30px); }
+.rv-actions { position: relative; z-index: 5; display: flex; gap: 8px; justify-content: center; padding: 10px 12px; background: var(--bg); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); }
+@media (prefers-color-scheme: dark) { .review { color-scheme: light; } }
+@media print {
+  .bar, .nav, .fab, .rv-actions, #recbar, #toast { display: none !important; }
+  body { background: #fff !important; }
+  main.tab-review { padding: 0; }
+}

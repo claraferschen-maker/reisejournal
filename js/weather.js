@@ -1,0 +1,80 @@
+// Wetter pro Reisetag über Open-Meteo (kostenlos, ohne Schlüssel).
+// Vorhersage für bis zu 16 Tage voraus und die letzten ~3 Monate, ältere Tage aus dem Archiv.
+import { addDays, today } from './util.js';
+
+const CODES = [
+  [[0], '☀️', 'sonnig'],
+  [[1], '🌤️', 'überwiegend sonnig'],
+  [[2], '⛅', 'teils bewölkt'],
+  [[3], '☁️', 'bewölkt'],
+  [[45, 48], '🌫️', 'neblig'],
+  [[51, 53, 55, 56, 57], '🌦️', 'Nieselregen'],
+  [[61, 63, 80, 81], '🌧️', 'Regen'],
+  [[65, 66, 67, 82], '🌧️', 'starker Regen'],
+  [[71, 73, 75, 77, 85, 86], '❄️', 'Schnee'],
+  [[95, 96, 99], '⛈️', 'Gewitter']
+];
+export function wInfo(code) {
+  const hit = CODES.find(([cs]) => cs.includes(code));
+  return hit ? { icon: hit[1], text: hit[2] } : { icon: '🌡️', text: '' };
+}
+const r0 = n => n == null ? '' : Math.round(n);
+export const wShort = w => w ? `${wInfo(w.c).icon} ${r0(w.max)}°` : '';
+export function wLong(w) {
+  if (!w) return '';
+  const i = wInfo(w.c);
+  const bits = [`${r0(w.max)}° / ${r0(w.min)}°`, i.text];
+  if (w.rain >= 0.5) bits.push(`${String(Math.round(w.rain * 10) / 10).replace('.', ',')} mm Regen`);
+  if (w.wind >= 30) bits.push(`windig (${r0(w.wind)} km/h)`);
+  return `${i.icon} ${bits.join(', ')}`;
+}
+export const SUNNY = w => w && w.c <= 2 && (w.rain || 0) < 1;
+export const RAINY = w => w && (w.rain || 0) >= 1;
+
+const DAILY = 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,wind_speed_10m_max';
+async function call(base, lat, lng, a, b) {
+  const u = `${base}?latitude=${lat.toFixed(3)}&longitude=${lng.toFixed(3)}&daily=${DAILY}&timezone=auto&start_date=${a}&end_date=${b}`;
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('Wetter nicht erreichbar');
+  const j = await r.json();
+  const d = j.daily || {};
+  const out = {};
+  (d.time || []).forEach((t, i) => {
+    if (d.weather_code[i] == null) return;
+    out[t] = { c: d.weather_code[i], max: d.temperature_2m_max[i], min: d.temperature_2m_min[i], rain: d.precipitation_sum[i] || 0, wind: d.wind_speed_10m_max[i] || 0 };
+  });
+  return out;
+}
+
+// Liefert { days: { 'YYYY-MM-DD': {c,max,min,rain,wind,fc} } } für den Reisezeitraum (soweit verfügbar)
+export async function fetchWeather(lat, lng, start, end) {
+  const t = today();
+  const archEnd = addDays(t, -80);     // bis hier: Archiv
+  const fcStart = addDays(t, -79);     // ab hier: Vorhersage-API (enthält auch die letzten Tage)
+  const fcEnd = addDays(t, 15);
+  const days = {};
+  if (start <= archEnd) Object.assign(days, await call('https://archive-api.open-meteo.com/v1/archive', lat, lng, start, end < archEnd ? end : archEnd));
+  const a = start > fcStart ? start : fcStart, b = end < fcEnd ? end : fcEnd;
+  if (a <= b) {
+    const fc = await call('https://api.open-meteo.com/v1/forecast', lat, lng, a, b);
+    for (const [k, v] of Object.entries(fc)) days[k] = { ...v, fc: k >= t };
+  }
+  return days;
+}
+
+// Braucht die Reise (neue) Wetterdaten?
+export function weatherDue(t, loc) {
+  if (!loc) return false;
+  const td = today();
+  if (t.start > addDays(td, 15)) return false;            // zu weit in der Zukunft
+  const w = t.weather;
+  if (!w || Math.abs(w.lat - loc[0]) > 0.05 || Math.abs(w.lng - loc[1]) > 0.05) return true;
+  const age = Date.now() - (w.at || 0);
+  for (let d = t.start; d <= t.end; d = addDays(d, 1)) {
+    if (d > addDays(td, 15)) break;
+    const x = w.days?.[d];
+    if (!x) return age > 36e5;                               // fehlt: höchstens stündlich neu versuchen
+    if (x.fc && age > 3 * 36e5) return true;                 // Vorhersage älter als 3 Std.
+  }
+  return false;
+}

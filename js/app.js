@@ -1,5 +1,6 @@
 // Reisejournal – App-Logik
-import { db, STORES } from './db.js';
+import { db, STORES, GLOBAL } from './db.js';
+import * as W from './weather.js';
 import * as U from './util.js';
 import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
 import { makeMap, pinIcon, photoIcon, meIcon, ROUTE_COLORS } from './map.js';
@@ -208,6 +209,7 @@ const tripSection = (title, items, covers) => items.length ? `<section class="se
 
 async function renderHome(my) {
   const trips = await db.all('trips');
+  const mems = await memories(trips).catch(() => []);
   const covers = {};
   for (const t of trips) if (t.coverId) { const p = await db.get('photos', t.coverId); if (p) covers[t.id] = p; }
   if (my !== renderId) return;
@@ -224,6 +226,7 @@ async function renderHome(my) {
   app.innerHTML = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>
   ${heroHtml}
   <main class="wrap">
+    ${memoryHtml(mems)}
     ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
     ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
     ${tripSection('Erinnerungen', past, covers)}
@@ -241,6 +244,163 @@ async function renderHome(my) {
     });
     if (pts.length === 1) m.setView(pts[0], 6, { animate: false }); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6, animate: false });
   }
+}
+
+// ---------- Reise-Rückblick (in der App, als PDF und als Datei zum Teilen) ----------
+const pickEven = (arr, n) => arr.length <= n ? arr : Array.from({ length: n }, (_, i) => arr[Math.round(i * (arr.length - 1) / (n - 1))]);
+const photoDay = p => U.dateStr(new Date(p.takenAt || p.createdAt));
+function reviewModel(d) {
+  const t = d.t;
+  const visited = d.places.filter(p => p.status !== 'wish');
+  const extra = new Set([...d.entries.map(e => e.date), ...d.photos.map(photoDay)].filter(x => x && (x < t.start || x > t.end)));
+  const dates = [...tripDays(t), ...extra].sort();
+  const days = dates.map(date => ({
+    date,
+    n: date >= t.start && date <= t.end ? U.daysBetween(t.start, date) + 1 : 0,
+    w: t.weather?.days?.[date],
+    entries: d.entries.filter(e => e.date === date).sort((a, b) => a.createdAt - b.createdAt),
+    places: visited.filter(p => p.date === date),
+    km: d.routes.filter(r => r.date === date).reduce((a, r) => a + (r.distance || 0), 0),
+    photos: d.photos.filter(p => photoDay(p) === date)
+  })).filter(x => x.n || x.entries.length || x.photos.length);
+  const score = p => (p.fav ? 10 : 0) + (p.rating || 0) + Math.min(3, d.photos.filter(x => x.placeId === p.id).length) * 0.3;
+  const top = visited.filter(p => p.fav || p.rating >= 4).sort((a, b) => score(b) - score(a)).slice(0, 8);
+  return { t, visited, days, top, km: d.routes.reduce((a, r) => a + (r.distance || 0), 0), tot: expTotals(d.expenses, t.currency) };
+}
+function reviewHtml(d, o) {
+  const m = reviewModel(d), t = m.t, op = o.opts;
+  const img = (p, cls = '') => o.share ? `<img class="${cls}" src="${o.src(p)}" alt="${esc(p.caption || '')}">` : `<button class="rv-ph ${cls}" data-act="lb" data-scope="trip" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt="${esc(p.caption || '')}"></button>`;
+  const sum = wxSummary(t);
+  const statsArr = [[m.days.filter(x => x.n).length || U.daysBetween(t.start, t.end) + 1, 'Tage'], [m.km ? U.fKm(m.km) : '–', 'unterwegs'], [m.visited.length, 'Orte'], [d.photos.length, 'Fotos']];
+  if (op.expenses && m.tot.main) statsArr.push([U.money(m.tot.main.sum, m.tot.main.cur, 0), 'Ausgaben']);
+  const placeLine = p => { const c = CATS[p.cat] || CATS.other; return `<span class="rv-pl" style="--c:${c.color}">${ico(CATS[p.cat] ? p.cat : 'other', 'sm')}${esc(pLabel(p, d))}</span>`; };
+  const dayHtml = x => {
+    const meta = [x.km ? `${U.fKm(x.km)} unterwegs` : '', x.w ? W.wLong(x.w) : ''].filter(Boolean);
+    const texts = op.journal ? x.entries.filter(e => e.title || e.text) : [];
+    const ph = op.photos ? pickEven(x.photos, 4) : [];
+    if (!texts.length && !ph.length && !x.places.length && !meta.length) return '';
+    return `<section class="rv-day"><div class="rv-day-head">${x.n ? `<b>Tag ${x.n}</b>` : ''}<span>${esc(U.fWeek(x.date))}</span></div>
+      ${meta.length ? `<p class="rv-meta">${esc(meta.join(' · '))}</p>` : ''}
+      ${x.places.length ? `<div class="rv-pls">${x.places.map(placeLine).join('')}</div>` : ''}
+      ${texts.map(e => `<div class="rv-entry">${e.title ? `<h4>${esc(e.title)}</h4>` : ''}${e.mood ? `<span class="rv-mood">${esc(MOODS[e.mood])}</span>` : ''}${e.text ? `<p>${esc(e.text)}</p>` : ''}</div>`).join('')}
+      ${ph.length ? `<div class="rv-grid n${ph.length}">${ph.map(p => img(p)).join('')}</div>` : ''}
+      ${op.photos && x.photos.length > ph.length ? `<p class="rv-more">+ ${plural(x.photos.length - ph.length, 'weiteres Foto', 'weitere Fotos')}</p>` : ''}</section>`;
+  };
+  const cover = o.coverSrc ? `<img class="rv-cover" src="${o.coverSrc}" alt="">` : poster(t.id + t.title).replace('class="cover"', 'class="rv-cover"');
+  return `<article class="review">
+  <header class="rv-hero">${cover}<div class="rv-hero-in"><div class="rv-kicker">Reise-Rückblick</div><h1>${esc(t.title)}</h1><p>${esc([t.destination && t.destination !== t.title ? t.destination : '', U.fRange(t.start, t.end)].filter(Boolean).join(' · '))}</p>${t.companions && o.share === false ? `<p class="rv-who">mit ${esc(t.companions)}</p>` : ''}</div></header>
+  <div class="rv-body">
+    <div class="rv-stats" style="--n:${statsArr.length}">${statsArr.map(([v, l]) => `<div><b>${esc(String(v))}</b><span>${esc(l)}</span></div>`).join('')}</div>
+    ${op.map ? '<div class="rv-map" id="rvmap"></div>' : ''}
+    ${sum ? `<section class="rv-sec"><h2>Wetter</h2><p class="rv-lead">${esc(sum)}</p><div class="rv-wx">${m.days.filter(x => x.w).map(x => `<div><span>${esc(wkDay(x.date))}</span><i>${W.wInfo(x.w.c).icon}</i><b>${Math.round(x.w.max)}°</b></div>`).join('')}</div></section>` : ''}
+    ${m.top.length ? `<section class="rv-sec"><h2>Lieblingsorte</h2><div class="rv-top">${m.top.map(p => { const c = CATS[p.cat] || CATS.other; const ph = op.photos ? d.photos.find(x => x.placeId === p.id) : null; return `<div class="rv-place">${ph ? img(ph, 'rv-place-ph') : `<span class="rv-place-ico" style="--c:${c.color}">${ico(CATS[p.cat] ? p.cat : 'other')}</span>`}<div><b>${p.fav ? '♥ ' : ''}${esc(pLabel(p, d))}</b><small>${esc(c.label)}${p.rating ? ' · ' + '★'.repeat(p.rating) : ''}</small>${p.prices ? `<small>${esc(p.prices)}</small>` : ''}</div></div>`; }).join('')}</div></section>` : ''}
+    <section class="rv-sec"><h2>Tag für Tag</h2>${m.days.map(dayHtml).join('') || '<p class="rv-lead">Noch keine Einträge, Orte oder Fotos.</p>'}</section>
+    ${op.expenses && m.tot.main ? `<section class="rv-sec"><h2>Ausgaben</h2><p class="rv-lead">${m.tot.list.map(g => U.money(g.sum, g.cur)).join(' + ')} insgesamt</p><div class="rv-exp">${Object.entries(m.tot.main.cats).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div><span>${esc(EXP_CATS[k] || k)}</span><b>${U.money(v, m.tot.main.cur, 0)}</b></div>`).join('')}</div></section>` : ''}
+    <footer class="rv-foot">Erstellt mit dem Reisejournal · ${esc(U.fDate(U.today()))}</footer>
+  </div></article>`;
+}
+function reviewMapData(d) {
+  const r5 = n => Math.round(n * 1e5) / 1e5;
+  return {
+    routes: d.routes.filter(r => r.points?.length > 1).map(r => ({ c: r.color || ROUTE_COLORS[0], p: r.points.map(x => [r5(x[0]), r5(x[1])]) })),
+    places: d.places.filter(p => p.status !== 'wish' && p.lat != null).map(p => ({ ll: [r5(p.lat), r5(p.lng)], n: pLabel(p, d), c: (CATS[p.cat] || CATS.other).color })),
+    center: d.t.center || null
+  };
+}
+const reviewView = d => ({
+  html: `<div class="rv-actions"><a class="btn sm" href="#/trip/${esc(d.t.id)}">${ico('back', 'sm')} Zurück</a><button class="btn sm sea" data-act="shareTrip">${ico('share', 'sm')} Teilen</button><button class="btn sm" data-act="printReview">${ico('book', 'sm')} Als PDF</button></div>${reviewHtml(d, { share: false, opts: { journal: true, photos: true, expenses: true, map: true }, coverSrc: (x => x && purl(x, true))(d.photos.find(p => p.id === d.t.coverId)) })}`,
+  after: () => {
+    const el = $('#rvmap'); if (!el) return;
+    const md = reviewMapData(d);
+    const m = makeMap(el, { center: md.center || [30, 0], zoom: md.center ? 10 : 2, layers: false });
+    maps.push(m);
+    const g = L.featureGroup().addTo(m);
+    for (const r of md.routes) L.polyline(r.p, { color: r.c, weight: 4, opacity: .85 }).addTo(g);
+    for (const p of md.places) L.circleMarker(p.ll, { radius: 7, color: '#fff', weight: 2, fillColor: p.c, fillOpacity: 1 }).bindTooltip(p.n).addTo(g);
+    if (g.getBounds().isValid()) m.fitBounds(g.getBounds(), { padding: [24, 24], maxZoom: 14, animate: false });
+  }
+});
+function shareOptions() {
+  const fs = formSheet({
+    title: 'Rückblick teilen',
+    fields: [
+      { type: 'hint', label: 'Du bekommst eine einzelne Datei, die jeder im Browser öffnen kann – ohne App. Zimmernummer, Buchungsnummern, Telefonnummern, Personal und Mietwagen sind nie enthalten.' },
+      { k: 'journal', label: 'Tagebuch-Texte', type: 'check' },
+      { k: 'photos', label: 'Fotos (bis zu 4 pro Tag)', type: 'check' },
+      { k: 'map', label: 'Karte mit Routen und Orten', type: 'check' },
+      { k: 'expenses', label: 'Ausgaben', type: 'check' }
+    ],
+    values: { journal: true, photos: true, map: true, expenses: false },
+    onSave: async v => { setTimeout(() => shareReview(v).catch(e => toast(e.message || 'Rückblick konnte nicht erstellt werden', 5000)), 50); }
+  });
+  $('[type=submit]', fs.el).textContent = 'Datei erstellen';
+}
+async function photoData(p, max) {
+  const bmp = await createImageBitmap(p.blob);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return c.toDataURL('image/jpeg', 0.8);
+}
+async function shareReview(opts) {
+  const d = D;
+  toast('Rückblick wird erstellt …', 120000);
+  const get = async u => (await fetch(u)).text();
+  const [css, lcss, ljs] = await Promise.all([get('review.css'), opts.map ? get('vendor/leaflet.css') : '', opts.map ? get('vendor/leaflet.js') : '']);
+  const src = new Map();
+  const cover = d.photos.find(p => p.id === d.t.coverId);
+  if (opts.photos) {
+    const m = reviewModel(d);
+    const need = new Set([...m.days.flatMap(x => pickEven(x.photos, 4)), ...m.top.map(p => d.photos.find(x => x.placeId === p.id)).filter(Boolean)]);
+    let i = 0;
+    for (const p of need) { toast(`Fotos werden verkleinert … ${++i} von ${need.size}`, 120000); try { src.set(p.id, await photoData(p, 1100)); } catch { /* Foto überspringen */ } }
+  }
+  const coverSrc = cover ? await photoData(cover, 1600).catch(() => null) : null;
+  const body = reviewHtml(d, { share: true, opts, coverSrc, src: p => src.get(p.id) || '' }).replace(/<img class="[^"]*" src="" alt="[^"]*">/g, '');
+  const json = JSON.stringify(reviewMapData(d)).replace(/</g, '\\u003c');
+  const mapJs = opts.map ? `<script>${ljs.replace(/<\/script/gi, '<\\/script')}</script><script>(function(){var d=${json};var m=L.map('rvmap',{scrollWheelZoom:false});L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(m);var g=L.featureGroup().addTo(m);d.routes.forEach(function(r){L.polyline(r.p,{color:r.c,weight:4,opacity:.85}).addTo(g)});d.places.forEach(function(p){L.circleMarker(p.ll,{radius:7,color:'#fff',weight:2,fillColor:p.c,fillOpacity:1}).bindTooltip(p.n).addTo(g)});if(g.getBounds().isValid())m.fitBounds(g.getBounds(),{padding:[24,24],maxZoom:14});else m.setView(d.center||[30,0],d.center?10:2);})();</script>` : '';
+  const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(d.t.title)} – Reise-Rückblick</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"><style>${lcss}\n${css}</style></head><body class="rv-page">${body}${mapJs}</body></html>`;
+  const name = `${(d.t.title || 'Reise').replace(/[^\wäöüÄÖÜß\- ]+/g, '').trim().replace(/\s+/g, '-') || 'Reise'}-Rueckblick.html`;
+  const file = new File([html], name, { type: 'text/html' });
+  toast('Fertig', 1000);
+  // Teilen braucht einen frischen Tipp (Browser-Regel), deshalb ein kurzer Zwischenschritt
+  const canShare = navigator.canShare?.({ files: [file] });
+  const sh = openSheet(`${head('Rückblick ist fertig')}<div class="sheet-body"><p><b>${esc(name)}</b><br><span class="muted">${fmtBytes(file.size)} · öffnet sich in jedem Browser</span></p><p class="hint">Per WhatsApp, Mail oder Signal verschicken – oder in Google Drive ablegen. Für die Karte braucht der Empfänger Internet.</p></div><div class="sheet-foot">${canShare ? `<button class="btn" id="rvDl">${ico('upload', 'sm')} Speichern</button><button class="btn primary" id="rvShare">${ico('share')} Teilen</button>` : `<button class="btn primary" id="rvDl">${ico('upload', 'sm')} Herunterladen</button>`}</div>`);
+  const dl = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); closeSheet(sh); };
+  $('#rvDl', sh.el).onclick = dl;
+  const sb = $('#rvShare', sh.el);
+  if (sb) sb.onclick = async () => { try { await navigator.share({ files: [file], title: `${d.t.title} – Reise-Rückblick` }); closeSheet(sh); } catch (e) { if (e.name !== 'AbortError') dl(); } };
+}
+
+// ---------- „Heute vor einem Jahr“ ----------
+async function memories(trips) {
+  const td = U.today(), md = td.slice(5), year = +td.slice(0, 4);
+  const hit = s => s && s.slice(5) === md && +s.slice(0, 4) < year;
+  const [photos, entries, places] = await Promise.all(['photos', 'entries', 'places'].map(s => db.all(s)));
+  const groups = new Map();
+  const g = (tripId, date) => { const k = tripId + '|' + date; if (!groups.has(k)) groups.set(k, { tripId, date, photos: [], entries: [], places: [] }); return groups.get(k); };
+  for (const p of photos) if (!p.carId && hit(photoDay(p))) g(p.tripId, photoDay(p)).photos.push(p);
+  for (const e of entries) if (hit(e.date)) g(e.tripId, e.date).entries.push(e);
+  for (const p of places) if (p.status !== 'wish' && hit(p.date)) g(p.tripId, p.date).places.push(p);
+  const byId = Object.fromEntries(trips.map(t => [t.id, t]));
+  return [...groups.values()].filter(x => byId[x.tripId]).map(x => ({ ...x, t: byId[x.tripId], years: year - +x.date.slice(0, 4) })).sort((a, b) => a.years - b.years);
+}
+function memoryHtml(list) {
+  if (!list.length) return '';
+  const yrs = n => n === 1 ? 'Heute vor einem Jahr' : `Heute vor ${n} Jahren`;
+  return `<section class="sec"><div class="sec-head"><h2>${yrs(list[0].years)}</h2></div><div class="cards">${list.map(x => {
+    const e = x.entries.find(e => e.text || e.title);
+    const ph = pickEven(x.photos.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0)), 4);
+    const bits = [x.photos.length && plural(x.photos.length, 'Foto', 'Fotos'), x.entries.length && plural(x.entries.length, 'Tagebucheintrag', 'Tagebucheinträge'), x.places.length && plural(x.places.length, 'Ort', 'Orte')].filter(Boolean);
+    return `<a class="card memory" href="#/trip/${esc(x.tripId)}/${x.entries.length ? 'journal' : x.photos.length ? 'photos' : 'places'}">
+      <div class="mem-head"><span class="mem-ico">${ico('heart', 'fill')}</span><div><b>${esc(x.t.title)}</b><small>${esc(x.years > 1 ? yrs(x.years) + ' · ' : '')}${esc(U.fDate(x.date))}</small></div></div>
+      ${ph.length ? `<div class="mem-ph n${ph.length}">${ph.map(p => `<img loading="lazy" src="${purl(p)}" alt="">`).join('')}</div>` : ''}
+      ${e ? `<p class="mem-txt">${e.title ? `<b>${esc(e.title)}</b> ` : ''}${esc((e.text || '').slice(0, 180))}${(e.text || '').length > 180 ? ' …' : ''}</p>` : ''}
+      ${x.places.length ? `<p class="mem-txt muted">${esc(x.places.slice(0, 4).map(p => p.name).join(' · '))}</p>` : ''}
+      <small class="muted">${esc(bits.join(' · '))}</small></a>`;
+  }).join('')}</div></section>`;
 }
 
 // ---------- Gleichnamige Orte unterscheiden (z. B. zwei Eurospar) ----------
@@ -279,10 +439,12 @@ async function fillAreas(d) {
 async function loadTrip(id) {
   const t = await db.get('trips', id);
   if (!t) return null;
-  const [hotels, places, entries, photos, routes, people, expenses] = await Promise.all(['hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses'].map(s => db.byTrip(s, id)));
-  photos.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  const [hotels, places, entries, allPhotos, routes, people, expenses, cars] = await Promise.all(['hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses', 'cars'].map(s => db.byTrip(s, id)));
+  allPhotos.sort((a, b) => (a.takenAt || 0) - (b.takenAt || 0));
+  const photos = allPhotos.filter(p => !p.carId), carPhotos = allPhotos.filter(p => p.carId); // Schadensfotos nicht in der Galerie
+  cars.sort((a, b) => (a.pickDate || '').localeCompare(b.pickDate || '') || a.createdAt - b.createdAt);
   routes.sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.createdAt - b.createdAt);
-  return { t, hotels, places, entries, photos, routes, people, expenses };
+  return { t, hotels, places, entries, photos, carPhotos, routes, people, expenses, cars };
 }
 
 async function renderTrip(my) {
@@ -291,7 +453,8 @@ async function renderTrip(my) {
   if (!d) { location.hash = ''; return; }
   D = d;
   fillAreas(d);
-  const tab = TABS.some(x => x[0] === route.tab) ? route.tab : 'overview';
+  updateWeather(d);
+  const tab = TABS.some(x => x[0] === route.tab) || route.tab === 'review' ? route.tab : 'overview';
   const view = VIEWS[tab](d);
   document.body.className = 'trip';
   app.innerHTML = `<header class="bar"><a class="icon-btn" href="#" aria-label="Alle Reisen">${ico('back')}</a><div class="bar-title"><b>${esc(d.t.title)}</b><small>${esc(U.fRange(d.t.start, d.t.end))}</small></div><button class="icon-btn" data-act="editTrip" aria-label="Reise bearbeiten">${ico('edit')}</button></header>
@@ -301,10 +464,11 @@ async function renderTrip(my) {
   view.after?.();
 }
 
-const VIEWS = {};
+const VIEWS = { review: reviewView };
 const dayHead = (t, date) => {
   const within = date >= t.start && date <= t.end;
-  return `<div class="day-head">${within ? `<b>Tag ${U.daysBetween(t.start, date) + 1}</b>` : ''}<span>${esc(U.fWeek(date))}</span></div>`;
+  const w = t.weather?.days?.[date];
+  return `<div class="day-head">${within ? `<b>Tag ${U.daysBetween(t.start, date) + 1}</b>` : ''}<span>${esc(U.fWeek(date))}</span>${w ? `<span class="wx-chip" title="${esc(W.wLong(w))}">${esc(W.wShort(w))}</span>` : ''}</div>`;
 };
 
 // Übersicht
@@ -317,7 +481,10 @@ VIEWS.overview = d => {
   const html = `<section class="hero trip-hero">${coverHtml(t, cover)}<div class="hero-in">${statusBlock(t, s, 'h1')}</div></section>
   <div class="wrap">
     <div class="stats">${stat(s.total, s.total === 1 ? 'Tag' : 'Tage')}${stat(d.places.filter(p => p.status !== 'wish').length, 'Orte')}${stat(d.photos.length, 'Fotos')}${stat(km ? U.fKm(km) : '–', 'Strecke')}${stat(tot.main ? U.money(tot.main.sum, tot.main.cur, 0) : '–', 'Ausgaben')}</div>
+    ${s.phase !== 'soon' ? `<a class="rv-teaser" href="#/trip/${esc(t.id)}/review"><span class="rv-spark">${ico('star')}</span><div><b>Reise-Rückblick</b><span>Karte, Lieblingsorte, Wetter und jeder Tag auf einer Seite – zum Anschauen, als PDF oder zum Teilen.</span></div>${ico('back', 'fwd')}</a>` : ''}
+    ${weatherSection(d)}
     ${hotelSection(d)}
+    ${carSection(d)}
     ${peopleSection(d)}
     ${routeSection(d)}
     ${expenseSection(d, tot)}
@@ -403,7 +570,185 @@ function packSection(t) {
   return `<section class="sec"><div class="sec-head"><h2>Packliste & To-dos</h2>${items.length ? `<span class="muted small">${done} von ${items.length} erledigt</span>` : ''}</div><div class="card">
     ${items.map(it => `<label class="check-row${it.done ? ' done' : ''}"><input type="checkbox" data-pack="${esc(it.id)}"${it.done ? ' checked' : ''}><span>${esc(it.text)}</span><button class="icon-btn" data-act="delPack" data-id="${esc(it.id)}" aria-label="Eintrag entfernen">${ico('close', 'sm')}</button></label>`).join('')}
     <form class="add-row" data-form="pack"><input id="packText" placeholder="z. B. Sonnencreme, Adapter, Online-Check-in" aria-label="Neuer Eintrag" autocomplete="off"><button class="btn sea" type="submit" aria-label="Hinzufügen">${ico('plus')}</button></form>
+    <div class="btns"><button class="btn sm" data-act="packTpl">${ico('list', 'sm')} Vorlage laden</button>${items.length ? `<button class="btn sm" data-act="packSave">${ico('check', 'sm')} Als Vorlage speichern</button>` : ''}${done ? `<button class="btn sm ghost" data-act="packReset">Haken zurücksetzen</button>` : ''}</div>
   </div></section>`;
+}
+
+// ---------- Wetter ----------
+function weatherLoc(d) {
+  const h = d.hotels.find(x => x.lat != null);
+  if (h) return [h.lat, h.lng];
+  if (d.t.center) return d.t.center;
+  const p = d.places.find(x => x.lat != null);
+  return p ? [p.lat, p.lng] : null;
+}
+let wxBusy = false;
+const wxFail = {};
+async function updateWeather(d) {
+  const loc = weatherLoc(d);
+  if (wxBusy || !navigator.onLine || Date.now() - (wxFail[d.t.id] || 0) < 6e5 || !W.weatherDue(d.t, loc)) return;
+  wxBusy = true;
+  try {
+    const days = await W.fetchWeather(loc[0], loc[1], d.t.start, d.t.end);
+    const t = await db.get('trips', d.t.id);
+    if (!t) return;
+    const same = t.weather && Math.abs(t.weather.lat - loc[0]) <= 0.05 && Math.abs(t.weather.lng - loc[1]) <= 0.05;
+    t.weather = { lat: loc[0], lng: loc[1], at: Date.now(), days: { ...(same ? t.weather.days : {}), ...days } };
+    await db.raw('trips', t); // ohne updatedAt: Wetter zählt nicht als Bearbeitung
+    if (D?.t.id === t.id) { D.t.weather = t.weather; if (!sheets.length && !LB) refresh(); }
+  } catch (e) { console.warn(e); wxFail[d.t.id] = Date.now(); } finally { wxBusy = false; }
+}
+const wkDay = s => new Intl.DateTimeFormat('de-DE', { weekday: 'short', day: 'numeric' }).format(U.parseDate(s));
+function tripDays(t) { const out = []; for (let x = t.start; x <= t.end && out.length < 400; x = U.addDays(x, 1)) out.push(x); return out; }
+function wxSummary(t) {
+  const w = t.weather?.days || {}, td = U.today();
+  const past = tripDays(t).map(x => x < td || (x === td && !w[x]?.fc) ? w[x] : null).filter(Boolean);
+  if (!past.length) return '';
+  const avg = Math.round(past.reduce((a, x) => a + x.max, 0) / past.length);
+  const sun = past.filter(W.SUNNY).length, rain = past.filter(W.RAINY).length;
+  return [`Ø ${avg} °C tagsüber`, sun && plural(sun, 'Sonnentag', 'Sonnentage'), rain && plural(rain, 'Regentag', 'Regentage')].filter(Boolean).join(' · ');
+}
+function weatherSection(d) {
+  const t = d.t, w = t.weather?.days || {}, td = U.today();
+  if (t.start > U.addDays(td, 15)) return `<section class="sec"><div class="sec-head"><h2>Wetter</h2></div><div class="card"><p class="muted" style="margin:0">Die Vorhersage für ${esc(t.title)} erscheint hier automatisch etwa zwei Wochen vor der Abreise, ab ${esc(U.fDate(U.addDays(t.start, -15)))}.</p></div></section>`;
+  const days = tripDays(t);
+  if (!days.some(x => w[x])) return weatherLoc(d) && navigator.onLine ? `<section class="sec"><div class="sec-head"><h2>Wetter</h2></div><div class="card"><p class="muted" style="margin:0">Wetter wird geladen …</p></div></section>` : '';
+  const sum = wxSummary(t);
+  return `<section class="sec"><div class="sec-head"><h2>Wetter</h2></div>${sum ? `<p class="muted small" style="margin:-4px 0 10px;font-weight:700">${esc(sum)}</p>` : ''}
+  <div class="wx">${days.map(x => { const v = w[x]; return `<div class="wx-day${x === td ? ' today' : ''}${v?.fc ? ' fc' : ''}" title="${esc(v ? W.wLong(v) : '')}"><span class="wx-d">${esc(x === td ? 'Heute' : wkDay(x))}</span><span class="wx-i">${v ? W.wInfo(v.c).icon : '·'}</span><b>${v ? Math.round(v.max) + '°' : '–'}</b><small>${v ? Math.round(v.min) + '°' : ''}</small>${v && v.rain >= 0.5 ? `<small class="wx-r">${U.num(v.rain, 1)} mm</small>` : ''}</div>`; }).join('')}</div>
+  <p class="hint" style="margin-top:6px">${d.hotels.some(x => x.lat != null) ? 'Am Ort deiner Unterkunft' : 'Am Reiseziel'} · ${days.some(x => w[x]?.fc) ? 'Vorhersage wird automatisch aktualisiert' : 'gemessene Werte'} · Daten: Open-Meteo</p></section>`;
+}
+
+// ---------- Mietwagen ----------
+const CAR_CO = ['Cicar', 'Cabrera Medina', 'AutoReisen', 'TopCar', 'PlusCar', 'Sixt', 'Europcar', 'Hertz', 'Avis', 'Goldcar'];
+const FUEL = { full: 'Voll abholen, voll zurückgeben', same: 'Wie übernommen zurückgeben', pre: 'Tank vorausbezahlt – leer zurück' };
+function agoShort(ms) {
+  const m = Math.round((Date.now() - ms) / 6e4);
+  if (m < 2) return 'gerade eben';
+  if (m < 60) return `vor ${m} Min.`;
+  if (m < 60 * 24) return `vor ${Math.round(m / 60)} Std.`;
+  return `am ${U.fWeek(U.dateStr(new Date(ms)))}, ${U.fTime(ms)} Uhr`;
+}
+function carSection(d) {
+  if (!d.cars.length && U.tripStatus(d.t).phase === 'past') return '';
+  return `<section class="sec"><div class="sec-head"><h2>Mietwagen</h2>${d.cars.length ? `<button class="btn sm" data-act="addCar">${ico('plus', 'sm')} Weiterer</button>` : ''}</div>
+  ${d.cars.length ? `<div class="cards">${d.cars.map(c => carCard(c, d)).join('')}</div>`
+    : `<div class="card empty slim"><p>Kennzeichen, Tankregel, Abholung und Rückgabe griffbereit – plus Fotos von Kratzern bei der Übernahme und „Wo hab ich geparkt?“.</p><button class="btn" data-act="addCar">${ico('car')} Mietwagen hinterlegen</button></div>`}</section>`;
+}
+function carCard(c, d) {
+  const ph = d.carPhotos.filter(p => p.carId === c.id);
+  const facts = [
+    ['Abholung', [U.fWeek(c.pickDate), c.pickTime && `${c.pickTime} Uhr`, c.pickPlace].filter(Boolean).join(', ')],
+    ['Rückgabe', [U.fWeek(c.retDate), c.retTime && `${c.retTime} Uhr`, c.retPlace || (c.pickPlace && c.retDate ? c.pickPlace : '')].filter(Boolean).join(', ')],
+    ['Tankregel', FUEL[c.fuel] || ''],
+    ['Versicherung', c.insurance],
+    ['Gebucht', [c.bookedVia && `bei ${c.bookedVia}`, c.bookedOn && `am ${U.fDate(c.bookedOn)}`].filter(Boolean).join(' ')],
+    ['Buchungsnummer', c.booking],
+    ['Preis', c.price != null && c.price !== '' ? U.money(c.price, d.t.currency || 'EUR') : '']
+  ].filter(f => f[1]).map(([k, v]) => [k, esc(v)]);
+  if (c.phone) facts.push(['Telefon', `<a href="tel:${esc(c.phone.replace(/[^+\d]/g, ''))}">${esc(c.phone)}</a>`]);
+  const pk = c.parked;
+  return `<article class="card car">
+    <div class="hotel-head"><span class="badge-ico car-ico">${ico('car')}</span><div><h3>${esc(c.model || c.company || 'Mietwagen')}</h3>${c.model && c.company ? `<p>${esc(c.company)}</p>` : ''}</div><button class="icon-btn" data-act="editCar" data-id="${esc(c.id)}" aria-label="Mietwagen bearbeiten">${ico('edit')}</button></div>
+    ${c.plate ? `<div class="room"><span>Kennzeichen</span><b class="plate">${esc(c.plate)}</b></div>` : ''}
+    ${facts.length ? `<dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : ''}
+    <div class="park"><span class="park-ico">P</span><div>${pk ? `<b>Geparkt ${esc(agoShort(pk.at))}</b>${pk.note ? `<p>${esc(pk.note)}</p>` : ''}` : '<b>Wo steht das Auto?</b><p>Tippe beim Aussteigen auf „Hier geparkt“.</p>'}</div></div>
+    <div class="btns"><button class="btn sm sea" data-act="carPark" data-id="${esc(c.id)}">${ico('locate', 'sm')} Hier geparkt</button>${pk ? `<a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${pk.lat},${pk.lng}&travelmode=walking" target="_blank" rel="noopener">${ico('ext', 'sm')} Zum Auto</a><button class="btn sm" data-act="showOnMap" data-lat="${pk.lat}" data-lng="${pk.lng}">${ico('map', 'sm')} Karte</button>` : ''}</div>
+    ${c.notes ? `<p class="notes" style="margin-top:12px">${esc(c.notes)}</p>` : ''}
+    <h4 class="sub">Schäden bei Übernahme</h4>
+    ${ph.length ? `<div class="grid">${ph.map(p => `<button data-act="lb" data-scope="car" data-sid="${esc(c.id)}" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt=""></button>`).join('')}</div><p class="hint">Aufgenommen ${esc(U.fStamp(ph[0].takenAt || ph[0].createdAt))}</p>` : '<p class="muted small">Fotografiere Kratzer und Dellen vor der Abfahrt – falls es bei der Rückgabe Fragen gibt.</p>'}
+    <div class="btns"><button class="btn sm" data-act="carPhotos" data-id="${esc(c.id)}">${ico('camera', 'sm')} Schadensfotos</button></div>
+  </article>`;
+}
+function carForm(c) {
+  const photos = c ? D.carPhotos.filter(p => p.carId === c.id) : [];
+  formSheet({
+    title: c ? 'Mietwagen bearbeiten' : 'Mietwagen hinterlegen',
+    fields: [
+      { type: 'row', fields: [{ k: 'company', label: 'Vermieter', ph: 'z. B. Cicar', ac: false }, { k: 'model', label: 'Auto', ph: 'z. B. VW Polo, weiß' }] },
+      { type: 'chips', target: 'company', opts: CAR_CO },
+      { k: 'plate', label: 'Kennzeichen', ph: 'z. B. 1234 LKM' },
+      { type: 'row', fields: [{ k: 'pickDate', label: 'Abholung', type: 'date' }, { k: 'pickTime', label: 'Uhrzeit', type: 'time' }] },
+      { k: 'pickPlace', label: 'Abholort', ph: 'z. B. Flughafen Fuerteventura' },
+      { type: 'row', fields: [{ k: 'retDate', label: 'Rückgabe', type: 'date' }, { k: 'retTime', label: 'Uhrzeit', type: 'time' }] },
+      { k: 'retPlace', label: 'Rückgabeort', ph: 'leer lassen, wenn wie Abholort' },
+      { k: 'fuel', label: 'Tankregel', type: 'select', opts: [['', '—'], ...Object.entries(FUEL)] },
+      { k: 'insurance', label: 'Versicherung / Selbstbeteiligung', ph: 'z. B. Vollkasko ohne Selbstbeteiligung' },
+      { type: 'row', fields: [{ k: 'booking', label: 'Buchungsnummer' }, { k: 'price', label: 'Preis gesamt', type: 'decimal', ph: 'z. B. 189' }] },
+      { type: 'row', fields: [{ k: 'bookedOn', label: 'Gebucht am', type: 'date' }, { k: 'bookedVia', label: 'Gebucht bei', ph: 'z. B. Check24' }] },
+      { k: 'phone', label: 'Telefon Vermieter / Pannenhilfe', type: 'tel' },
+      { k: 'notes', label: 'Notizen', type: 'textarea', rows: 3, ph: 'Kindersitz, Zusatzfahrer, Schlüsselübergabe …' },
+      { k: 'photos', label: 'Fotos von Schäden bei Übernahme', type: 'photos', hint: 'Diese Fotos erscheinen nicht in der Foto-Galerie der Reise.' }
+    ],
+    values: c ? { ...c, photos } : { pickDate: D.t.start, retDate: D.t.end },
+    onSave: async v => {
+      const { photos: ph, ...rest } = v;
+      const o = c ? { ...c } : { id: U.uid(), tripId: D.t.id };
+      Object.assign(o, rest);
+      o.plate = (o.plate || '').toUpperCase();
+      await db.put('cars', o);
+      await applyCarPhotos(ph, o.id);
+      persistOnce();
+    },
+    onDelete: c ? async () => { for (const p of D.carPhotos.filter(p => p.carId === c.id)) { await db.del('photos', p.id); dropUrls(p.id); } await db.del('cars', c.id); } : null,
+    delAsk: 'Diesen Mietwagen und seine Schadensfotos löschen?'
+  });
+}
+async function applyCarPhotos(val, carId) {
+  for (const pid of val.drop) { await db.del('photos', pid); dropUrls(pid); }
+  if (val.add.length) await addPhotos(val.add, D.t.id, { carId });
+}
+function carPark(id) {
+  if (!navigator.geolocation) { toast('Standort wird von diesem Gerät nicht unterstützt', 4000); return; }
+  toast('Standort wird bestimmt …', 30000);
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const c = await db.get('cars', id);
+    if (!c) return;
+    c.parked = { lat: +pos.coords.latitude.toFixed(6), lng: +pos.coords.longitude.toFixed(6), acc: Math.round(pos.coords.accuracy), at: Date.now(), note: '' };
+    await db.put('cars', c);
+    toast(`Parkplatz gespeichert (auf ca. ${c.parked.acc} m genau)`);
+    await refresh();
+    formSheet({
+      title: 'Parkplatz gespeichert',
+      fields: [{ k: 'note', label: 'Notiz (optional)', ph: 'z. B. Parkhaus Ebene −1, Platz 41' }, { type: 'hint', label: 'Mit „Zum Auto“ führt dich Google Maps später zu Fuß zurück.' }],
+      values: {},
+      onSave: async v => { const o = await db.get('cars', id); if (o?.parked) { o.parked.note = v.note; await db.put('cars', o); } }
+    });
+  }, e => toast('Standort nicht verfügbar: ' + geoErr(e), 4000), { enableHighAccuracy: true, timeout: 25000, maximumAge: 15000 });
+}
+
+// ---------- Packlisten-Vorlagen ----------
+const PACK_TPL = [
+  { id: 'b-strand', builtin: true, name: 'Strandurlaub', items: ['Reisepass / Personalausweis', 'Führerschein', 'Krankenversicherungskarte', 'Bankkarte & etwas Bargeld', 'Handy-Ladekabel & Powerbank', 'Sonnencreme', 'After-Sun', 'Sonnenbrille', 'Sonnenhut / Cap', 'Badesachen', 'Strandtuch', 'Flip-Flops', 'Schnorchel & Taucherbrille', 'Reiseapotheke', 'Mückenschutz', 'Leichte Jacke für abends', 'Online-Check-in', 'Bordkarte aufs Handy', 'Kopien wichtiger Dokumente', 'Pflanzen & Briefkasten versorgt'] },
+  { id: 'b-stadt', builtin: true, name: 'Städtetrip', items: ['Personalausweis', 'Bankkarte & etwas Bargeld', 'Handy-Ladekabel & Powerbank', 'Bequeme Schuhe', 'Regenschirm / Regenjacke', 'Kleiner Rucksack', 'Tickets & Reservierungen aufs Handy', 'Stadtplan offline speichern', 'Reiseadapter', 'Wasserflasche', 'Online-Check-in'] },
+  { id: 'b-wandern', builtin: true, name: 'Wandern & Aktiv', items: ['Wanderschuhe', 'Wandersocken', 'Rucksack', 'Trinkflasche', 'Snacks', 'Regenjacke', 'Fleece / warme Schicht', 'Sonnencreme', 'Kappe', 'Blasenpflaster', 'Erste-Hilfe-Set', 'Offline-Karte / GPX-Track', 'Stirnlampe', 'Taschenmesser'] }
+];
+async function openPackTemplates() {
+  const own = (await db.all('templates')).filter(x => x.kind === 'pack').sort((a, b) => a.name.localeCompare(b.name));
+  const row = (x, mine) => `<li class="click" data-act="packUse" data-id="${esc(x.id)}"><div class="grow">${esc(x.name)}<small>${plural(x.items.length, 'Eintrag', 'Einträge')}${mine ? ' · eigene Vorlage' : ''}</small></div>${mine ? `<button class="icon-btn" data-act="packTplDel" data-id="${esc(x.id)}" aria-label="Vorlage löschen">${ico('trash', 'sm')}</button>` : ico('plus', 'sm')}</li>`;
+  openSheet(`${head('Vorlage laden')}<div class="sheet-body"><p class="hint" style="margin-top:0">Die Einträge der Vorlage kommen zu deiner Packliste dazu. Was schon draufsteht, wird nicht doppelt eingetragen.</p>
+    ${own.length ? `<h4 class="sub">Deine Vorlagen</h4><ul class="rows">${own.map(x => row(x, true)).join('')}</ul>` : ''}
+    <h4 class="sub">Vorschläge</h4><ul class="rows">${PACK_TPL.map(x => row(x, false)).join('')}</ul></div>`);
+}
+async function usePackTemplate(id) {
+  const tpl = PACK_TPL.find(x => x.id === id) || await db.get('templates', id);
+  if (!tpl) return;
+  const have = new Set((D.t.packing || []).map(i => i.text.trim().toLowerCase()));
+  const add = tpl.items.filter(x => !have.has(x.trim().toLowerCase()));
+  D.t.packing = [...(D.t.packing || []), ...add.map(text => ({ id: U.uid(), text, done: false }))];
+  await db.put('trips', D.t);
+  closeAll();
+  toast(add.length ? `${plural(add.length, 'Eintrag', 'Einträge')} aus „${tpl.name}“ hinzugefügt` : 'Alles aus dieser Vorlage steht schon auf der Liste');
+  refresh();
+}
+function savePackTemplate() {
+  const items = (D.t.packing || []).map(i => i.text);
+  formSheet({
+    title: 'Als Vorlage speichern',
+    fields: [{ k: 'name', label: 'Name der Vorlage', req: true, ph: 'z. B. Kanaren im Winter' }, { type: 'hint', label: `${plural(items.length, 'Eintrag', 'Einträge')} werden gespeichert, ohne Haken. Du findest die Vorlage bei jeder Reise unter „Vorlage laden“.` }],
+    values: { name: D.t.title },
+    onSave: async v => { await db.put('templates', { id: U.uid(), kind: 'pack', name: v.name, items }); toast('Vorlage gespeichert'); }
+  });
 }
 
 // Karte
@@ -429,6 +774,7 @@ function buildTripMap(d) {
   for (const h of d.hotels) if (h.lat != null) L.marker([h.lat, h.lng], { icon: pinIcon(null, { hotel: true }), zIndexOffset: 500, title: h.name }).bindPopup(`<b>${esc(h.name)}</b>${h.room ? `<br>Zimmer ${esc(h.room)}` : ''}${h.address ? `<br><span class="muted">${esc(h.address)}</span>` : ''}`).addTo(g.Unterkunft);
   const lines = {};
   for (const r of d.routes) if (r.points?.length > 1) lines[r.id] = L.polyline(r.points.map(p => [p[0], p[1]]), { color: r.color || ROUTE_COLORS[0], weight: 5, opacity: .85 }).bindPopup(`<b>${esc(r.name)}</b><br>${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}`).addTo(g.Routen);
+  for (const c of d.cars) if (c.parked) L.marker([c.parked.lat, c.parked.lng], { icon: pinIcon(null, { icon: 'car', color: '#2563eb' }), zIndexOffset: 400, title: 'Mietwagen' }).bindPopup(`<b>${esc(c.model || c.company || 'Mietwagen')}</b>${c.plate ? ` · ${esc(c.plate)}` : ''}<br><span class="muted">Geparkt ${esc(agoShort(c.parked.at))}${c.parked.note ? ` · ${esc(c.parked.note)}` : ''}</span><br><a class="btn sm sea" href="https://www.google.com/maps/dir/?api=1&destination=${c.parked.lat},${c.parked.lng}&travelmode=walking" target="_blank" rel="noopener">Zum Auto</a>`).addTo(g.Unterkunft);
   const geoPhotos = d.photos.filter(p => p.lat != null);
   for (const p of geoPhotos) L.marker([p.lat, p.lng], { icon: photoIcon(purl(p)) }).on('click', () => openLightbox(geoPhotos, p.id)).addTo(g.Fotos);
   for (const [k, grp] of Object.entries(g)) { grp.addTo(m); m._rjLayers.addOverlay(grp, k); }
@@ -1124,7 +1470,7 @@ async function exportBackup() {
   toast('Backup wird erstellt …', 60000);
   const data = { app: 'reisejournal', version: 1, exportedAt: new Date().toISOString(), stores: {} };
   const files = [];
-  for (const s of STORES) {
+  for (const s of [...STORES, ...GLOBAL]) {
     const rows = await db.all(s);
     if (s === 'photos') {
       data.stores.photos = rows.map(({ blob, thumb, ...r }) => r);
@@ -1156,7 +1502,7 @@ async function importBackup(file) {
       for (const s of STORES) if (s !== 'trips' && (await db.byTrip(s, t.id)).length) used = true;
       if (!used) await db.del('trips', t.id);
     }
-    for (const s of STORES) for (const row of data.stores[s] || []) {
+    for (const s of [...STORES, ...GLOBAL]) for (const row of data.stores[s] || []) {
       if (s === 'photos') {
         const b = files[`photos/${row.id}.jpg`]; if (!b) continue;
         row.blob = new Blob([b], { type: 'image/jpeg' });
@@ -1198,7 +1544,7 @@ async function openSettings() {
 
 function openQuickAdd() {
   const recHere = rec.active;
-  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['voiceEntry', 'mic', 'Per Sprache'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren'], ['importTimeline', 'map', 'Google-Zeitachse']];
+  const items = [['addPlace', 'pin', 'Ort / Pin'], ['addEntry', 'book', 'Tagebuch'], ['voiceEntry', 'mic', 'Per Sprache'], ['addPhotos', 'camera', 'Fotos'], ['addExpense', 'wallet', 'Ausgabe'], ['addPerson', 'users', 'Person'], ['addHotel', 'bed', 'Unterkunft'], ['addCar', 'car', 'Mietwagen'], [recHere ? 'stopRec' : 'startRec', 'route', recHere ? 'Aufzeichnung stoppen' : 'Route aufzeichnen'], ['importGpx', 'upload', 'GPX importieren'], ['importTimeline', 'map', 'Google-Zeitachse']];
   openSheet(`${head('Hinzufügen')}<div class="sheet-body"><div class="quick">${items.map(([a, i, l]) => `<button class="q" data-act="${a}" data-close="1">${ico(i)}<span>${l}</span></button>`).join('')}</div></div>`);
 }
 
@@ -1210,6 +1556,17 @@ const A = {
   editTrip: () => tripForm(D.t),
   quickAdd: openQuickAdd,
   addHotel: () => hotelForm(),
+  addCar: () => carForm(),
+  editCar: ({ id }) => carForm(D.cars.find(c => c.id === id)),
+  carPark: ({ id }) => carPark(id),
+  async carPhotos({ id }) { const files = await pickFiles('image/*', true); if (files.length) { await addPhotos(files, D.t.id, { carId: id }); refresh(); } },
+  packTpl: openPackTemplates,
+  packUse: ({ id }) => usePackTemplate(id),
+  async packTplDel({ id }) { const x = await db.get('templates', id); if (x && await ask(`Vorlage „${x.name}“ löschen?`)) { await db.del('templates', id); closeAll(); openPackTemplates(); } },
+  packSave: savePackTemplate,
+  shareTrip: shareOptions,
+  printReview: () => { document.body.classList.add('printing'); setTimeout(() => { print(); document.body.classList.remove('printing'); }, 400); },
+  async packReset() { for (const i of D.t.packing || []) i.done = false; await db.put('trips', D.t); refresh(); },
   editHotel: ({ id }) => hotelForm(D.hotels.find(h => h.id === id)),
   addPerson: ({ hotel }) => personForm(null, hotel),
   editPerson: ({ id }) => { const p = D.people.find(x => x.id === id); if (p) { if (sheets.length) closeSheet(); personForm(p); } },
@@ -1269,7 +1626,7 @@ const A = {
   }),
   lb: ({ scope, sid, id }) => {
     const all = D?.photos || [];
-    const list = scope === 'place' ? all.filter(p => p.placeId === sid) : scope === 'entry' ? all.filter(p => p.entryId === sid) : all;
+    const list = scope === 'car' ? (D?.carPhotos || []).filter(p => p.carId === sid) : scope === 'place' ? all.filter(p => p.placeId === sid) : scope === 'entry' ? all.filter(p => p.entryId === sid) : all;
     openLightbox(list, id);
   },
   lbClose: closeLightbox,

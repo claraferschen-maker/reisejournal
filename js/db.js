@@ -1,7 +1,8 @@
 // Lokale Datenbank (IndexedDB). Alles bleibt auf diesem Gerät.
 const NAME = 'reisejournal';
-const VERSION = 1;
-export const STORES = ['trips', 'hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses'];
+const VERSION = 2;
+export const STORES = ['trips', 'hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses', 'cars'];
+export const GLOBAL = ['templates']; // gehören zu keiner Reise (z. B. Packlisten-Vorlagen)
 
 let opening;
 function open() {
@@ -14,8 +15,10 @@ function open() {
         const os = d.createObjectStore(s, { keyPath: 'id' });
         if (s !== 'trips') os.createIndex('tripId', 'tripId');
       }
+      for (const s of GLOBAL) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => { const d = req.result; d.onversionchange = () => { d.close(); location.reload(); }; resolve(d); };
+    req.onblocked = () => console.warn('Datenbank-Update wartet auf andere geöffnete Tabs');
     req.onerror = () => reject(req.error);
   });
   return opening;

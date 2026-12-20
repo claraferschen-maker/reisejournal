@@ -1,0 +1,83 @@
+/* Reise-Rückblick – wird in der App benutzt und in die Datei zum Teilen eingebettet */
+.review {
+  --rv-ink: #0d3a44; --rv-muted: #557d86; --rv-line: #c9ebe7; --rv-sea: #087f86; --rv-sea2: #12b5b0;
+  --rv-accent: #ff7a59; --rv-bg: #effafa; --rv-card: #fff; --rv-soft: #d9f4f1;
+  --rv-serif: 'Fredoka', 'Nunito', system-ui, sans-serif; --rv-sans: 'Nunito', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--rv-ink); font-family: var(--rv-sans); line-height: 1.5; background: var(--rv-bg);
+}
+.review * { box-sizing: border-box; }
+.review h1, .review h2, .review h4 { font-family: var(--rv-serif); font-weight: 600; margin: 0; line-height: 1.15; }
+.rv-page { margin: 0; background: #effafa; -webkit-text-size-adjust: 100%; }
+
+.rv-hero { position: relative; min-height: 340px; overflow: hidden; color: #fff; display: flex; align-items: flex-end; background: var(--rv-sea); }
+.rv-cover { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.rv-hero::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(5, 20, 30, 0) 30%, rgba(5, 20, 30, .72) 100%); }
+.rv-hero-in { position: relative; z-index: 1; width: 100%; max-width: 860px; margin: 0 auto; padding: 24px 20px 46px; }
+.rv-kicker { font-weight: 700; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; opacity: .9; }
+.rv-hero h1 { font-size: clamp(38px, 9vw, 60px); color: #fff; margin: 4px 0 6px; }
+.rv-hero p { margin: 0; font-size: 16px; opacity: .95; }
+.rv-who { margin-top: 4px !important; font-size: 15px !important; }
+
+.rv-body { max-width: 860px; margin: 0 auto; padding: 0 16px 40px; }
+.rv-stats { display: grid; grid-template-columns: repeat(var(--n, 4), minmax(0, 1fr)); gap: 1px; background: var(--rv-line); border: 1px solid var(--rv-line); border-radius: 20px; overflow: hidden; margin-top: -28px; position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(8, 80, 90, .12); }
+.rv-stats div { background: var(--rv-card); padding: 12px 6px; text-align: center; }
+.rv-stats b { display: block; font: 600 clamp(16px, 4.6vw, 22px)/1.1 var(--rv-serif); color: var(--rv-sea); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rv-stats span { font-size: 12px; color: var(--rv-muted); }
+
+.rv-map { height: 320px; margin-top: 20px; border-radius: 20px; overflow: hidden; border: 1px solid var(--rv-line); background: var(--rv-soft); }
+.rv-sec { margin-top: 34px; }
+.rv-sec > h2 { font-size: 26px; margin-bottom: 10px; }
+.rv-sec > h2::after { content: ''; display: block; width: 46px; height: 8px; margin-top: 4px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 8'%3E%3Cpath d='M1 5q5.5-6 11 0t11 0 11 0 11 0' fill='none' stroke='%23ff7a59' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat; }
+.rv-lead { margin: 0 0 10px; color: var(--rv-muted); font-weight: 600; }
+
+.rv-wx { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.rv-wx div { flex: none; min-width: 62px; text-align: center; background: var(--rv-card); border: 1px solid var(--rv-line); border-radius: 16px; padding: 8px 6px; }
+.rv-wx span { display: block; font-size: 12px; color: var(--rv-muted); }
+.rv-wx i { display: block; font-style: normal; font-size: 22px; line-height: 1.3; }
+.rv-wx b { font-family: var(--rv-serif); font-weight: 600; }
+
+.rv-top { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+.rv-place { display: flex; gap: 12px; align-items: center; background: var(--rv-card); border: 1px solid var(--rv-line); border-radius: 18px; padding: 10px; }
+.rv-place > div { min-width: 0; }
+.rv-place b { display: block; }
+.rv-place small { display: block; color: var(--rv-muted); font-size: 13px; }
+.rv-place img, .rv-place .rv-ph { width: 64px; height: 64px; flex: none; border-radius: 12px; object-fit: cover; }
+.rv-place-ico { width: 64px; height: 64px; flex: none; border-radius: 12px; display: grid; place-items: center; background: var(--c); color: #fff; }
+.rv-place-ico svg { width: 28px; height: 28px; }
+
+.rv-day { background: var(--rv-card); border: 1px solid var(--rv-line); border-radius: 20px; padding: 16px; margin-bottom: 14px; break-inside: avoid; }
+.rv-day-head { display: flex; gap: 10px; align-items: baseline; }
+.rv-day-head b { font: 600 20px var(--rv-serif); color: var(--rv-sea); }
+.rv-day-head span { color: var(--rv-muted); font-weight: 600; }
+.rv-meta { margin: 4px 0 0; color: var(--rv-muted); font-size: 14px; }
+.rv-pls { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.rv-pl { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 6px; border-radius: 999px; background: color-mix(in srgb, var(--c) 12%, #fff); color: var(--rv-ink); font-size: 14px; font-weight: 600; }
+.rv-pl svg { width: 16px; height: 16px; color: var(--c); }
+.rv-entry { margin-top: 12px; }
+.rv-entry h4 { font-size: 18px; }
+.rv-entry p { margin: 4px 0 0; white-space: pre-wrap; }
+.rv-mood { display: inline-block; margin-top: 2px; font-size: 13px; color: var(--rv-sea); font-weight: 700; }
+.rv-grid { display: grid; gap: 6px; margin-top: 12px; grid-template-columns: repeat(2, 1fr); }
+.rv-grid.n1 { grid-template-columns: 1fr; }
+.rv-grid.n3 > :first-child { grid-row: span 2; }
+.rv-grid img, .rv-grid .rv-ph { width: 100%; height: 100%; min-height: 140px; max-height: 360px; object-fit: cover; border-radius: 12px; display: block; }
+.rv-grid.n1 img, .rv-grid.n1 .rv-ph img { max-height: 460px; }
+.rv-ph { padding: 0; border: 0; background: none; cursor: zoom-in; overflow: hidden; }
+.rv-ph img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
+.rv-more { margin: 6px 0 0; font-size: 13px; color: var(--rv-muted); }
+
+.rv-exp { display: grid; gap: 6px; }
+.rv-exp div { display: flex; justify-content: space-between; border-bottom: 1px solid var(--rv-line); padding: 6px 0; }
+.rv-foot { margin-top: 36px; text-align: center; color: var(--rv-muted); font-size: 13px; }
+
+.review svg.i { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.review .leaflet-container { font-family: var(--rv-sans); }
+
+@media print {
+  .rv-page { background: #fff; }
+  .review { background: #fff; }
+  .rv-hero { min-height: 260px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .rv-stats { box-shadow: none; }
+  .rv-day, .rv-place, .rv-wx div { box-shadow: none; }
+  .rv-map { height: 280px; break-inside: avoid; }
+}
