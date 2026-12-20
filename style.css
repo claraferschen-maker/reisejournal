@@ -411,3 +411,5 @@ button.chip.on { background: var(--sea2); border-color: var(--sea2); color: #fff
 .tl-row > div { flex: 1; }
 .tl-name { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-size: 16px; font-weight: 700; }
 .tl-row small { display: block; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.pick-chips { margin: -6px 0 18px; gap: 6px; }
+.pick-chips .chip { min-height: 32px; padding: 4px 11px; font-size: 13px; }

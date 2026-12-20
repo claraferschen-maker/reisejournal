@@ -568,6 +568,7 @@ function fieldHtml(f, vals) {
   const lab = `<label for="${id}">${esc(f.label)}${f.req ? ' *' : ''}</label>`;
   const hint = f.hint ? `<p class="hint">${esc(f.hint)}</p>` : '';
   switch (f.type) {
+    case 'chips': return `<div class="chips pick-chips" data-for="f_${f.target}">${f.opts.map(o => `<button type="button" class="chip${vals[f.target] === o ? ' on' : ''}" data-act="pickChip" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
     case 'textarea': return `<div class="fld">${lab}<textarea id="${id}" rows="${f.rows || 4}" placeholder="${esc(f.ph || '')}">${esc(v)}</textarea>${hint}</div>`;
     case 'select': return `<div class="fld">${lab}<select id="${id}">${f.opts.map(([a, b]) => `<option value="${esc(a)}"${String(a) === String(v) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>${hint}</div>`;
     case 'check': return `<label class="fld check"><input type="checkbox" id="${id}"${v ? ' checked' : ''}><span>${esc(f.label)}</span></label>`;
@@ -583,13 +584,13 @@ function fieldHtml(f, vals) {
     case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="image/*"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
     case 'voice': return `<div class="fld voice"><div class="btns" style="margin-top:-6px">${SR ? `<button type="button" class="btn sm" id="dictBtn" data-act="dictate" data-target="f_${f.target}">${ico('mic', 'sm')} Diktieren</button>` : ''}<button type="button" class="btn sm" id="memoBtn" data-act="memoRec">${ico('rec', 'sm')} Sprachnotiz aufnehmen</button><button type="button" class="btn sm" data-act="tidy" data-target="f_${f.target}">${ico('check', 'sm')} Text aufräumen</button></div><div class="memos" id="memoList"></div><p class="hint">${SR ? '„Diktieren“ schreibt mit, was du sagst, und räumt „äh“ und Wiederholungen automatisch weg (braucht Internet). Sag „Punkt“, „Komma“ oder „neuer Absatz“ für Satzzeichen. Eine Sprachnotiz speichert deine Stimme zum Anhören.' : 'Eine Sprachnotiz speichert deine Stimme zum späteren Anhören. Zum Diktieren kannst du auch die Mikrofon-Taste deiner Tastatur nutzen.'}</p></div>`;
     case 'hint': return `<p class="hint" style="margin:-6px 0 16px">${esc(f.label)}</p>`;
-    default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}${f.suggest ? ` list="${id}_l" autocomplete="off"` : ''}>${f.suggest ? `<datalist id="${id}_l">${f.suggest.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}${hint}</div>`;
+    default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}${f.ac === false ? ' autocomplete="off"' : ''}>${hint}</div>`;
   }
 }
 function collect(form, fields) {
   const out = {};
   for (const f of flat(fields)) {
-    if (f.type === 'hint') continue;
+    if (f.type === 'hint' || f.type === 'chips') continue;
     const el = form.querySelector('#f_' + f.k);
     if (f.type === 'check') out[f.k] = el.checked;
     else if (f.type === 'rating') out[f.k] = +(form.querySelector(`input[name="f_${f.k}"]:checked`)?.value || 0);
@@ -615,6 +616,7 @@ function formSheet({ title, fields, values = {}, onSave, onDelete, delAsk, delLa
     r.addEventListener('click', e => { const lab = e.target.closest('label'); if (!lab) return; const inp = document.getElementById(lab.htmlFor); if (inp.checked) { e.preventDefault(); inp.checked = false; paint(); } });
     r.addEventListener('change', paint);
   }
+  for (const box of $$('.pick-chips', s.el)) $('#' + box.dataset.for, s.el)?.addEventListener('input', e => $$('.chip', box).forEach(c => c.classList.toggle('on', c.dataset.v === e.target.value)));
   for (const f of flat(fields).filter(f => f.type === 'photos')) {
     form.querySelector('#f_' + f.k).addEventListener('change', e => {
       const box = form.querySelector('#ph_' + f.k);
@@ -731,7 +733,8 @@ function hotelForm(h) {
       { type: 'row', fields: [{ k: 'checkIn', label: 'Check-in', type: 'date' }, { k: 'checkInTime', label: 'ab Uhrzeit', type: 'time' }] },
       { type: 'row', fields: [{ k: 'checkOut', label: 'Check-out', type: 'date' }, { k: 'checkOutTime', label: 'bis Uhrzeit', type: 'time' }] },
       { type: 'row', fields: [{ k: 'room', label: 'Zimmernummer', ph: 'z. B. 214' }, { k: 'booking', label: 'Buchungsnummer' }] },
-      { type: 'row', fields: [{ k: 'bookedOn', label: 'Gebucht am', type: 'date' }, { k: 'bookedVia', label: 'Gebucht bei', ph: 'z. B. Booking.com', suggest: BOOKED_VIA }] },
+      { type: 'row', fields: [{ k: 'bookedOn', label: 'Gebucht am', type: 'date' }, { k: 'bookedVia', label: 'Gebucht bei', ph: 'Antippen oder tippen', ac: false }] },
+      { type: 'chips', target: 'bookedVia', opts: BOOKED_VIA },
       { type: 'row', fields: [{ k: 'phone', label: 'Telefon', type: 'tel' }, { k: 'wifi', label: 'WLAN / Passwort' }] },
       { k: 'website', label: 'Website', type: 'url', ph: 'https://' },
       { k: 'rating', label: 'Bewertung', type: 'rating' },
@@ -1188,6 +1191,11 @@ const A = {
   voiceEntry: () => entryForm(null, { dictate: !!SR }),
   dictate: ({ target }, el) => startDictation(document.getElementById(target), el),
   memoRec: (_, el) => toggleMemo(el),
+  pickChip: ({ v }, el) => {
+    const box = el.closest('.pick-chips'), inp = $('#' + box.dataset.for);
+    inp.value = inp.value === v ? '' : v;
+    $$('.chip', box).forEach(c => c.classList.toggle('on', c.dataset.v === inp.value));
+  },
   tidy: ({ target }) => {
     const ta = document.getElementById(target); if (!ta || !ta.value.trim()) return;
     const before = ta.value, after = U.tidyText(before, { commands: false });
