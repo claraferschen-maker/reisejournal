@@ -358,6 +358,9 @@ export function guessCategory(cat = '', type = '') {
   if (/cafe|bar|pub|ice_cream|nightclub/.test(t)) return 'cafe';
   if (/beach/.test(t)) return 'beach';
   if (/^amenity\/(fuel|charging_station)/.test(t)) return 'fuel';
+  if (/^amenity\/(parking|parking_space|motorcycle_parking)/.test(t)) return 'parking';
+  if (/^amenity\/pharmacy|^shop\/chemist|^healthcare\/pharmacy/.test(t)) return 'pharmacy';
+  if (/^shop\/(supermarket|convenience|greengrocer|grocery)/.test(t)) return 'super';
   if (/^tourism\/(hotel|guest_house|hostel|motel|apartment|chalet|camp_site)|^leisure\/resort/.test(t)) return 'hotel';
   if (/viewpoint/.test(t)) return 'view';
   if (/^shop|marketplace|mall/.test(t)) return 'shop';
