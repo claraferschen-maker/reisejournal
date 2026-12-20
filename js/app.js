@@ -306,6 +306,7 @@ function hotelCard(h, d) {
   const facts = [
     ['Check-in', esc([U.fWeek(h.checkIn), h.checkInTime && `ab ${h.checkInTime} Uhr`].filter(Boolean).join(', '))],
     ['Check-out', esc([U.fWeek(h.checkOut), h.checkOutTime && `bis ${h.checkOutTime} Uhr`].filter(Boolean).join(', '))],
+    ['Gebucht', esc([h.bookedVia && `bei ${h.bookedVia}`, h.bookedOn && `am ${U.fDate(h.bookedOn)}`].filter(Boolean).join(' '))],
     ['Buchungsnummer', esc(h.booking)],
     ['Telefon', h.phone ? `<a href="tel:${esc(h.phone.replace(/[^+\d]/g, ''))}">${esc(h.phone)}</a>` : ''],
     ['WLAN', esc(h.wifi)],
@@ -582,7 +583,7 @@ function fieldHtml(f, vals) {
     case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="image/*"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
     case 'voice': return `<div class="fld voice"><div class="btns" style="margin-top:-6px">${SR ? `<button type="button" class="btn sm" id="dictBtn" data-act="dictate" data-target="f_${f.target}">${ico('mic', 'sm')} Diktieren</button>` : ''}<button type="button" class="btn sm" id="memoBtn" data-act="memoRec">${ico('rec', 'sm')} Sprachnotiz aufnehmen</button><button type="button" class="btn sm" data-act="tidy" data-target="f_${f.target}">${ico('check', 'sm')} Text aufräumen</button></div><div class="memos" id="memoList"></div><p class="hint">${SR ? '„Diktieren“ schreibt mit, was du sagst, und räumt „äh“ und Wiederholungen automatisch weg (braucht Internet). Sag „Punkt“, „Komma“ oder „neuer Absatz“ für Satzzeichen. Eine Sprachnotiz speichert deine Stimme zum Anhören.' : 'Eine Sprachnotiz speichert deine Stimme zum späteren Anhören. Zum Diktieren kannst du auch die Mikrofon-Taste deiner Tastatur nutzen.'}</p></div>`;
     case 'hint': return `<p class="hint" style="margin:-6px 0 16px">${esc(f.label)}</p>`;
-    default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}>${hint}</div>`;
+    default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}${f.suggest ? ` list="${id}_l" autocomplete="off"` : ''}>${f.suggest ? `<datalist id="${id}_l">${f.suggest.map(o => `<option value="${esc(o)}">`).join('')}</datalist>` : ''}${hint}</div>`;
   }
 }
 function collect(form, fields) {
@@ -719,6 +720,7 @@ function tripForm(t) {
   });
 }
 
+const BOOKED_VIA = ['Booking.com', 'Check24', 'TUI', 'Expedia', 'HolidayCheck', 'Airbnb', 'Ab-in-den-Urlaub', 'Lastminute.de', 'Reisebüro', 'Direkt beim Hotel'];
 function hotelForm(h) {
   formSheet({
     title: h ? 'Unterkunft bearbeiten' : 'Unterkunft hinterlegen',
@@ -729,6 +731,7 @@ function hotelForm(h) {
       { type: 'row', fields: [{ k: 'checkIn', label: 'Check-in', type: 'date' }, { k: 'checkInTime', label: 'ab Uhrzeit', type: 'time' }] },
       { type: 'row', fields: [{ k: 'checkOut', label: 'Check-out', type: 'date' }, { k: 'checkOutTime', label: 'bis Uhrzeit', type: 'time' }] },
       { type: 'row', fields: [{ k: 'room', label: 'Zimmernummer', ph: 'z. B. 214' }, { k: 'booking', label: 'Buchungsnummer' }] },
+      { type: 'row', fields: [{ k: 'bookedOn', label: 'Gebucht am', type: 'date' }, { k: 'bookedVia', label: 'Gebucht bei', ph: 'z. B. Booking.com', suggest: BOOKED_VIA }] },
       { type: 'row', fields: [{ k: 'phone', label: 'Telefon', type: 'tel' }, { k: 'wifi', label: 'WLAN / Passwort' }] },
       { k: 'website', label: 'Website', type: 'url', ph: 'https://' },
       { k: 'rating', label: 'Bewertung', type: 'rating' },
