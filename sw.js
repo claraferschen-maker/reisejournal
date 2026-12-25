@@ -1,5 +1,5 @@
 // Service Worker: App startet auch offline; Kartenkacheln werden zwischengespeichert.
-const VERSION = 'rj-v23';
+const VERSION = 'rj-v24';
 const TILES = 'rj-tiles-v2'; // alte Kacheln (mit CARTO-Fehlerbild) werden verworfen
 const SHELL = ['./', 'index.html', 'style.css', 'review.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/map.js', 'js/weather.js', 'js/tips.js', 'js/inspire.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/layers.png', 'vendor/images/layers-2x.png', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const TILE_HOSTS = /(tile\.openstreetmap\.org|server\.arcgisonline\.com)$/;
@@ -10,7 +10,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== TILES && k !== 'rj-fonts').map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== TILES && k !== 'rj-fonts' && k !== 'rj-shared').map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 async function trimTiles() {
@@ -21,8 +21,25 @@ async function trimTiles() {
 
 self.addEventListener('fetch', e => {
   const req = e.request;
-  if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  // Über das Teilen-Menü von Android (z. B. aus WhatsApp) geschickte Dateien: zwischenlegen, dann die App öffnen
+  if (req.method === 'POST' && url.origin === location.origin && url.pathname.endsWith('/share-target')) {
+    e.respondWith((async () => {
+      try {
+        const fd = await req.formData();
+        const c = await caches.open('rj-shared');
+        for (const k of await c.keys()) await c.delete(k);
+        let i = 0;
+        for (const f of fd.getAll('files')) {
+          if (!(f instanceof File) || !f.size) continue;
+          await c.put(new URL(`./shared/${i++}`, self.registration.scope).href, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'datei') } }));
+        }
+      } catch (err) { /* App zeigt dann „keine Datei“ */ }
+      return Response.redirect(new URL('./#/shared', self.registration.scope).href, 303);
+    })());
+    return;
+  }
+  if (req.method !== 'GET') return;
 
   // Eigene Dateien: erst Netz (für Updates), sonst Cache (offline)
   if (url.origin === location.origin) {

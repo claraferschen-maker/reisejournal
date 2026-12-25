@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -160,9 +160,34 @@ async function addPhotos(files, tripId, link = {}) {
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (h[0] === 'trip' && h[1]) return { view: 'trip', id: h[1], tab: h[2] || 'overview' };
+  if (h[0] === 'shared') return { view: 'home', tab: 'trips', shared: true };
   return { view: 'home', tab: ['memories', 'inspire'].includes(h[0]) ? h[0] : 'trips' };
 }
-addEventListener('hashchange', () => { closeAll(); route = parseHash(); scrollTo(0, 0); render(); });
+addEventListener('hashchange', () => { closeAll(); route = parseHash(); scrollTo(0, 0); render().then(() => route.shared && takeShared()); });
+
+// Dateien, die über „Teilen → Reisejournal“ ankamen (der Service Worker legt sie im Cache ab)
+async function takeShared() {
+  history.replaceState(null, '', location.pathname + location.search + '#/');
+  route = parseHash();
+  let files = [];
+  try {
+    const c = await caches.open('rj-shared');
+    for (const k of await c.keys()) {
+      const r = await c.match(k);
+      files.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name') || 'datei'), { type: r.headers.get('content-type') || '' }));
+      await c.delete(k);
+    }
+  } catch { /* kein Cache */ }
+  if (!files.length) { toast('Es ist keine Datei angekommen. Versuch es nochmal über „Teilen“.', 5000); return; }
+  for (const f of files) {
+    const head = new Uint8Array(await f.slice(0, 2).arrayBuffer());
+    try {
+      if (head[0] === 0x50 && head[1] === 0x4b) await importBackup(f);                  // ZIP = Backup
+      else if (/^\s*</.test(await f.slice(0, 300).text())) await importReviewFile(f);  // HTML = Rückblick
+      else toast(`„${f.name}“ kann das Reisejournal nicht einlesen. Teilen kannst du Backups (.zip) und Rückblick-Dateien.`, 6000);
+    } catch (err) { toast(err.message || 'Die Datei konnte nicht gelesen werden.', 5000); }
+  }
+}
 
 async function render() {
   const my = ++renderId;
@@ -2162,5 +2187,6 @@ addEventListener('rj-db-blocked', () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   try { await seed(); } catch (e) { console.error(e); }
   await render();
+  if (route.shared) takeShared();
   resumeRec().catch(() => {});
 })();
