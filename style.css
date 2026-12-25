@@ -438,7 +438,7 @@ button.chip.on { background: var(--sea2); border-color: var(--sea2); color: #fff
 .card.empty.slim { padding: 16px; }
 .card.empty.slim p { margin: 0 0 12px; }
 .car-ico { background: #2563eb !important; }
-.plate { font-family: ui-monospace, 'Roboto Mono', monospace !important; font-size: 28px !important; color: var(--ink) !important; background: #fff; border: 2px solid #1f2937; border-left: 14px solid #1d4ed8; border-radius: 8px; padding: 4px 12px; letter-spacing: .06em; }
+.plate { font-family: ui-monospace, 'Roboto Mono', monospace !important; font-size: 28px !important; color: #111827 !important; background: #fff; box-shadow: inset 0 0 0 1px #fff; border: 2px solid #1f2937; border-left: 14px solid #1d4ed8; border-radius: 8px; padding: 4px 12px; letter-spacing: .06em; }
 .park { display: flex; gap: 12px; align-items: center; margin-top: 14px; padding: 10px 12px; border-radius: 16px; background: var(--soft); }
 .park p { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .park-ico { width: 36px; height: 36px; flex: none; border-radius: 10px; display: grid; place-items: center; background: #2563eb; color: #fff; font: 700 20px var(--sans); }
