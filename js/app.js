@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -1882,7 +1882,7 @@ async function openSettings() {
   const counts = Object.fromEntries(await storeCounts());
   const seeded = (() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
-    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
+    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? '✅ Speicher dauerhaft gesichert' : '⚠️ Speicher noch nicht dauerhaft gesichert'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
     <h3>Als App installieren</h3>
     ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
       : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
