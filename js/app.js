@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -885,7 +885,6 @@ function agoShort(ms) {
   return `am ${U.fWeek(U.dateStr(new Date(ms)))}, ${U.fTime(ms)} Uhr`;
 }
 function carSection(d) {
-  if (!d.cars.length && U.tripStatus(d.t).phase === 'past') return '';
   return `<section class="sec"><div class="sec-head"><h2>Mietwagen</h2>${d.cars.length ? `<button class="btn sm" data-act="addCar">${ico('plus', 'sm')} Weiterer</button>` : ''}</div>
   ${d.cars.length ? `<div class="cards">${d.cars.map(c => carCard(c, d)).join('')}</div>`
     : `<div class="card empty slim"><p>Kennzeichen, Tankregel, Abholung und Rückgabe griffbereit – plus Fotos von Kratzern bei der Übernahme und „Wo hab ich geparkt?“.</p><button class="btn" data-act="addCar">${ico('car')} Mietwagen hinterlegen</button></div>`}</section>`;
