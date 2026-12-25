@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -118,11 +118,11 @@ function closeSheet(s = sheets[sheets.length - 1]) {
   const cb = s.onClose; s.onClose = null; cb?.();
 }
 function closeAll() { while (sheets.length) closeSheet(); closeLightbox(); }
-function ask(text, ok = 'Löschen', danger = true) {
+function ask(text, ok = 'Löschen', danger = true, only = false) {
   return new Promise(res => {
-    const s = openSheet(`<div class="sheet-body"><p style="font-size:17px;margin:6px 0 2px">${esc(text)}</p></div><div class="sheet-foot"><button class="btn" data-no>Abbrechen</button><button class="btn ${danger ? 'primary' : 'sea'}" data-yes>${esc(ok)}</button></div>`, { onClose: () => res(false) });
+    const s = openSheet(`<div class="sheet-body"><p style="font-size:17px;margin:6px 0 2px;white-space:pre-line">${esc(text)}</p></div><div class="sheet-foot">${only ? '' : '<button class="btn" data-no>Abbrechen</button>'}<button class="btn ${danger ? 'primary' : 'sea'}" data-yes>${esc(ok)}</button></div>`, { onClose: () => res(false) });
     s.el.querySelector('[data-yes]').onclick = () => { s.onClose = null; closeSheet(s); res(true); };
-    s.el.querySelector('[data-no]').onclick = () => closeSheet(s);
+    const no = s.el.querySelector('[data-no]'); if (no) no.onclick = () => closeSheet(s);
   });
 }
 const head = t => `<div class="sheet-head"><h2>${esc(t)}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="Schließen">${ico('close')}</button></div>`;
@@ -147,7 +147,7 @@ function processVideo(file) {
     let done = false;
     const finish = thumb => {
       if (done) return; done = true;
-      const out = { blob: file, thumb, w: v.videoWidth || 0, h: v.videoHeight || 0, takenAt: file.lastModified || Date.now(), video: true, mime: file.type || 'video/mp4', dur: isFinite(v.duration) ? Math.round(v.duration) : 0 };
+      const out = { blob: file, thumb, w: v.videoWidth || 0, h: v.videoHeight || 0, takenAt: file.lastModified || Date.now(), video: true, mime: file.type || 'video/mp4', name: file.name || '', dur: isFinite(v.duration) ? Math.round(v.duration) : 0 };
       URL.revokeObjectURL(url); v.removeAttribute('src'); v.load();
       resolve(out);
     };
@@ -158,29 +158,35 @@ function processVideo(file) {
       const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
       try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => finish(b), 'image/jpeg', 0.8); } catch { finish(null); }
     };
-    v.onerror = () => { if (done) return; done = true; URL.revokeObjectURL(url); reject(new Error('Video nicht lesbar')); };
+    v.onerror = () => finish(null); // Vorschau nicht möglich (z. B. HEVC-Format) – das Video wird trotzdem gespeichert
     setTimeout(() => finish(null), 8000);
     v.src = url;
   });
 }
 const isVid = p => !!p?.video;
+const VID_EXT = /\.(mp4|m4v|mov|3gp|3g2|mkv|webm|avi)$/i;
+const isVideoFile = f => (f.type || '').startsWith('video/') || (!f.type && VID_EXT.test(f.name || ''));
 const fDur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
 
 async function addPhotos(files, tripId, link = {}) {
   if (!files.length) return [];
-  const ids = []; let geo = 0, bad = 0;
+  const ids = []; let geo = 0, bad = 0, lastErr = null;
   for (let i = 0; i < files.length; i++) {
-    const what = files[i].type.startsWith('video/') ? 'Video' : 'Foto';
+    const what = isVideoFile(files[i]) ? 'Video' : 'Foto';
     toast(files.length > 1 ? `${what} ${i + 1} von ${files.length} wird gespeichert …` : `${what} wird gespeichert …`, 60000);
     try {
-      const r = files[i].type.startsWith('video/') ? await processVideo(files[i]) : await U.processPhoto(files[i]);
+      const r = isVideoFile(files[i]) ? await processVideo(files[i]) : await U.processPhoto(files[i]);
       const p = { id: U.uid(), tripId, caption: '', comments: [], ...r, ...link };
       if (p.lat == null) { delete p.lat; delete p.lng; } else geo++;
       await db.put('photos', p);
       ids.push(p.id);
-    } catch { bad++; }
+    } catch (err) { bad++; lastErr = err; console.error(err); }
   }
-  const nv = files.filter(f => f.type.startsWith('video/')).length;
+  const nv = files.filter(isVideoFile).length;
+  if (bad) {
+    const why = !lastErr ? '' : lastErr.name === 'QuotaExceededError' ? 'Der Speicher auf dem Handy ist voll.' : /decode|lesbar|gelesen|load/i.test(lastErr.message || '') ? 'Die Datei konnte nicht gelesen werden. Ist es wirklich ein Foto oder Video?' : `${lastErr.name || 'Fehler'}: ${lastErr.message || ''}`;
+    await ask(`${plural(bad, 'Datei', 'Dateien')} konnte${bad === 1 ? '' : 'n'} nicht gespeichert werden.\n\n${why}`, 'OK', false, true).catch(() => {});
+  }
   toast(`${nv && nv === ids.length ? plural(ids.length, 'Video', 'Videos') : nv ? plural(ids.length, 'Datei', 'Dateien') : plural(ids.length, 'Foto', 'Fotos')} gespeichert${geo ? ` · ${geo} mit Standort auf der Karte` : ''}${bad ? ` · ${bad} nicht lesbar` : ''}`);
   persistOnce();
   return ids;
@@ -1203,7 +1209,7 @@ function openLightbox(list, id) {
   const el = document.createElement('div');
   el.className = 'lb'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Fotos'); el.tabIndex = -1;
   el.innerHTML = `<div class="lb-top"><button class="icon-btn" data-act="lbClose" aria-label="Schließen">${ico('close')}</button><span id="lbN"></span><button class="icon-btn" data-act="lbComments" aria-label="Kommentare">${ico('chat')}</button><button class="icon-btn" data-act="lbEdit" aria-label="Foto bearbeiten">${ico('edit')}</button></div>
-  <div class="lb-track">${list.map(p => `<figure class="lb-slide" style="margin:0"><div class="img">${isVid(p) ? `<video src="${purl(p, true)}" poster="${p.thumb ? purl(p) : ''}" controls playsinline preload="metadata"></video>` : `<img src="${purl(p, true)}" alt="${esc(p.caption || '')}" loading="lazy">`}</div><figcaption class="lb-cap">${p.caption ? `<p>${esc(p.caption)}</p>` : ''}<small>${esc([U.fStamp(p.takenAt), pname(p.placeId), p.comments?.length && plural(p.comments.length, 'Kommentar', 'Kommentare')].filter(Boolean).join(' · '))}${p.lat != null ? ` · <a href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">Aufnahmeort</a>` : ''}</small><div class="btns">${isVid(p) ? '' : '<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbCover">Als Titelbild</button>'}<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbDelete">${ico('trash', 'sm')} Löschen</button></div></figcaption></figure>`).join('')}</div>`;
+  <div class="lb-track">${list.map(p => `<figure class="lb-slide" style="margin:0"><div class="img">${isVid(p) ? `<video src="${purl(p, true)}" poster="${p.thumb ? purl(p) : ''}" controls playsinline preload="metadata" onerror="this.parentNode.querySelector('.vid-err').hidden=false;this.hidden=true"></video><div class="vid-err" hidden><p>Dieses Video kann der Browser nicht abspielen – es ist aber sicher gespeichert.</p><a class="btn sm sea" href="${purl(p, true)}" download="${esc(p.name || 'mietwagen-video.mp4')}">Video aufs Handy speichern</a></div>` : `<img src="${purl(p, true)}" alt="${esc(p.caption || '')}" loading="lazy">`}</div><figcaption class="lb-cap">${p.caption ? `<p>${esc(p.caption)}</p>` : ''}<small>${esc([U.fStamp(p.takenAt), pname(p.placeId), p.comments?.length && plural(p.comments.length, 'Kommentar', 'Kommentare')].filter(Boolean).join(' · '))}${p.lat != null ? ` · <a href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">Aufnahmeort</a>` : ''}</small><div class="btns">${isVid(p) ? '' : '<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbCover">Als Titelbild</button>'}<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbDelete">${ico('trash', 'sm')} Löschen</button></div></figcaption></figure>`).join('')}</div>`;
   document.body.append(el);
   document.body.style.overflow = 'hidden';
   const track = el.querySelector('.lb-track');
