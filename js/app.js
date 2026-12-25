@@ -2,6 +2,7 @@
 import { db, STORES, GLOBAL } from './db.js';
 import * as W from './weather.js';
 import * as T from './tips.js';
+import * as I from './inspire.js';
 import * as U from './util.js';
 import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
 import { makeMap, pinIcon, photoIcon, meIcon, ROUTE_COLORS } from './map.js';
@@ -23,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const ui = { placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
+const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
 const urls = new Map();
@@ -157,7 +158,8 @@ async function addPhotos(files, tripId, link = {}) {
 // ---------- Routing ----------
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
-  return h[0] === 'trip' && h[1] ? { view: 'trip', id: h[1], tab: h[2] || 'overview' } : { view: 'home' };
+  if (h[0] === 'trip' && h[1]) return { view: 'trip', id: h[1], tab: h[2] || 'overview' };
+  return { view: 'home', tab: ['memories', 'inspire'].includes(h[0]) ? h[0] : 'trips' };
 }
 addEventListener('hashchange', () => { closeAll(); route = parseHash(); scrollTo(0, 0); render(); });
 
@@ -223,31 +225,104 @@ async function renderHome(my) {
   // Gerade beendete Reise bleibt 30 Tage groß oben, solange nichts Neues geplant ist
   const feat = cur[0] || soon[0] || (past[0] && past[0].s.ago <= 30 ? past[0] : null);
   document.body.className = 'home';
+  const tab = route.tab || 'trips';
+  const tabs = [['trips', '', 'cal', 'Reisen'], ['memories', 'memories', 'heart', 'Erinnerungen'], ['inspire', 'inspire', 'compass', 'Inspiration']];
+  const nav = `<nav class="home-tabs">${tabs.map(([k, h, i, l]) => `<a href="#/${h}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}</span></a>`).join('')}</nav>`;
+  const rescue = orphans.map(o => `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Daten einer Reise gefunden</h3><p>Es gibt gespeicherte Inhalte, deren Reise fehlt: ${esc(o.summary)}${o.start ? ` aus der Zeit vom ${esc(U.fRange(o.start, o.end))}` : ''}${o.hotel ? `, Unterkunft „${esc(o.hotel)}“` : ''}.</p><button class="btn primary" data-act="rescueTrip" data-id="${esc(o.id)}">${ico('check')} Reise wiederherstellen</button></div></section>`).join('');
+  const head = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>${nav}`;
+  const fab = `<button class="fab" data-act="newTrip">${ico('plus')}<span>Neue Reise</span></button>`;
+
+  if (tab === 'memories') {
+    const years = [...new Set(past.map(x => x.t.start.slice(0, 4)))];
+    app.innerHTML = `${head}<main class="wrap">
+      ${rescue}
+      ${memoryHtml(mems)}
+      ${past.length ? years.map(y => `<section class="sec"><div class="sec-head"><h2>${y}</h2><span class="muted">${plural(past.filter(x => x.t.start.startsWith(y)).length, 'Reise', 'Reisen')}</span></div><div class="mem-trips">${past.filter(x => x.t.start.startsWith(y)).map(({ t, s }) => `<article class="mem-trip"><a href="#/trip/${esc(t.id)}" class="mem-trip-img">${coverHtml(t, covers[t.id])}<div class="mem-trip-in"><h3>${esc(t.title)}</h3><p>${esc([t.destination && t.destination !== t.title ? t.destination : '', U.fRange(t.start, t.end)].filter(Boolean).join(' · '))}</p><span class="status-pill past">${agoText(s.ago)}</span></div></a><div class="mem-trip-act"><a class="btn sm ghost" href="#/trip/${esc(t.id)}/photos">${ico('image')} Fotos</a><a class="btn sm ghost" href="#/trip/${esc(t.id)}/journal">${ico('book')} Tagebuch</a><a class="btn sm sea" href="#/trip/${esc(t.id)}/review">${ico('star')} Rückblick</a></div></article>`).join('')}</div></section>`).join('')
+        : `<div class="empty">${ico('heart')}<h2>Noch keine Erinnerungen</h2><p>Sobald eine Reise vorbei ist, landet sie hier – mit Fotos, Tagebuch und Rückblick.</p></div>`}
+      ${past.some(x => x.t.center) ? '<section class="sec"><div class="sec-head"><h2>Hier warst du schon</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
+    </main>${fab}`;
+    worldMap(past.map(x => x.t));
+    return;
+  }
+
+  if (tab === 'inspire') {
+    app.innerHTML = `${head}<main class="wrap insp">
+      <section class="sec"><h2 class="insp-title">Wohin als Nächstes?</h2><p class="muted">Ideen für eure nächste Reise – filtere nach Reisezeit, Art und Anreise.</p></section>
+      <div class="insp-f"><label>Wann?</label><div class="filters">${[['', 'Egal'], ...I.MONTHS_LONG.map((m, i) => [String(i + 1), m])].map(([v, l]) => `<button class="chip${String(ui.insp.month || '') === v ? ' on' : ''}" data-act="inspF" data-k="month" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <div class="insp-f"><label>Was?</label><div class="filters">${[['', 'Alles'], ...I.KINDS].map(([v, l]) => `<button class="chip${(ui.insp.kind || '') === v ? ' on' : ''}" data-act="inspF" data-k="kind" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <div class="insp-f"><label>Anreise</label><div class="filters">${[['', 'Egal'], ...I.TRAVEL].map(([v, l]) => `<button class="chip${(ui.insp.travel || '') === v ? ' on' : ''}" data-act="inspF" data-k="travel" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <div class="insp-f"><label>Budget</label><div class="filters">${[['', 'Egal'], ['1', '€ günstig'], ['2', 'bis €€'], ['3', 'auch €€€']].map(([v, l]) => `<button class="chip${String(ui.insp.budget || '') === v ? ' on' : ''}" data-act="inspF" data-k="budget" data-v="${v}">${l}</button>`).join('')}</div></div>
+      <div id="inspList"></div>
+      <p class="muted small">Flugzeiten ungefähr ab Frankfurt. Fotos: Wikipedia. Wetter vom Vorjahr: Open-Meteo.</p>
+    </main>${fab}`;
+    renderInspList();
+    return;
+  }
+
   const heroHtml = feat
     ? `<a class="hero" href="#/trip/${esc(feat.t.id)}">${coverHtml(feat.t, covers[feat.t.id])}<div class="hero-in">${statusBlock(feat.t, feat.s, 'h2')}</div></a>`
-    : `<section class="hero">${poster('start')}<div class="hero-in"><div class="kicker">${trips.length ? 'Zeit für die nächste Reise' : 'Willkommen'}</div><h2>Wohin geht’s als Nächstes?</h2><p class="dates">Leg die Reise schon vorher an, hinterlege dein Hotel und zähl die Tage bis zur Abreise.</p><button class="btn primary" data-act="newTrip" style="align-self:flex-start">${ico('plus')} Reise anlegen</button></div></section>`;
-  app.innerHTML = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>
+    : `<section class="hero">${poster('start')}<div class="hero-in"><div class="kicker">${trips.length ? 'Zeit für die nächste Reise' : 'Willkommen'}</div><h2>Wohin geht’s als Nächstes?</h2><p class="dates">Leg die Reise schon vorher an, hinterlege dein Hotel und zähl die Tage bis zur Abreise.</p><div class="hero-btns"><button class="btn primary" data-act="newTrip">${ico('plus')} Reise anlegen</button><a class="btn ghost light" href="#/inspire">${ico('compass')} Inspiration</a></div></div></section>`;
+  const pastLeft = past.filter(x => x !== feat);
+  app.innerHTML = `${head}
   ${heroHtml}
   <main class="wrap">
-    ${orphans.map(o => `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Daten einer Reise gefunden</h3><p>Es gibt gespeicherte Inhalte, deren Reise fehlt: ${esc(o.summary)}${o.start ? ` aus der Zeit vom ${esc(U.fRange(o.start, o.end))}` : ''}${o.hotel ? `, Unterkunft „${esc(o.hotel)}“` : ''}.</p><button class="btn primary" data-act="rescueTrip" data-id="${esc(o.id)}">${ico('check')} Reise wiederherstellen</button></div></section>`).join('')}
+    ${rescue}
     ${memoryHtml(mems)}
     ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
     ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
-    ${tripSection('Erinnerungen', past.filter(x => x !== feat), covers)}
+    ${pastLeft.length ? `<section class="sec"><a class="card mem-link" href="#/memories">${ico('heart', 'fill')}<div><b>Erinnerungen</b><small>${plural(past.length, 'vergangene Reise', 'vergangene Reisen')} – mit Fotos, Tagebuch und Rückblick</small></div><span>›</span></a></section>` : ''}
     ${trips.some(t => t.center) ? '<section class="sec"><div class="sec-head"><h2>Deine Reisekarte</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
   </main>
-  <button class="fab" data-act="newTrip">${ico('plus')}<span>Neue Reise</span></button>`;
+  ${fab}`;
+  worldMap(trips);
+}
+function worldMap(trips) {
   const wm = $('#worldmap');
-  if (wm) {
-    const m = makeMap(wm, { center: [30, 0], zoom: 2, layers: false });
-    maps.push(m);
-    const pts = trips.filter(t => t.center).map(t => {
-      L.marker(t.center, { icon: pinIcon('sight') }).addTo(m)
-        .bindPopup(`<b>${esc(t.title)}</b><br>${esc(U.fRange(t.start, t.end))}<br><a class="btn sm sea" href="#/trip/${esc(t.id)}">Öffnen</a>`);
-      return t.center;
-    });
-    if (pts.length === 1) m.setView(pts[0], 6, { animate: false }); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6, animate: false });
-  }
+  if (!wm) return;
+  const m = makeMap(wm, { center: [30, 0], zoom: 2, layers: false });
+  maps.push(m);
+  const pts = trips.filter(t => t.center).map(t => {
+    L.marker(t.center, { icon: pinIcon('sight') }).addTo(m)
+      .bindPopup(`<b>${esc(t.title)}</b><br>${esc(U.fRange(t.start, t.end))}<br><a class="btn sm sea" href="#/trip/${esc(t.id)}">Öffnen</a>`);
+    return t.center;
+  });
+  if (!pts.length) return;
+  if (pts.length === 1) m.setView(pts[0], 6, { animate: false }); else m.fitBounds(pts, { padding: [40, 40], maxZoom: 6, animate: false });
+}
+
+// ---------- Inspiration ----------
+let destImg = null;
+function renderInspList() {
+  const box = $('#inspList');
+  if (!box) return;
+  const f = ui.insp;
+  const list = I.DESTS.filter(d => I.matches(d, f));
+  const mon = f.month ? I.MONTHS_LONG[f.month - 1] : '';
+  box.innerHTML = `<p class="insp-n">${plural(list.length, 'Reiseziel', 'Reiseziele')}${mon ? ` mit guter Reisezeit im ${mon}` : ''}</p>` + (list.length ? `<div class="insp-grid">${list.map(d => `<article class="insp-card">
+    <div class="insp-img" data-wiki="${esc(d.wiki)}">${destImg?.[d.wiki] ? `<img loading="lazy" src="${esc(destImg[d.wiki])}" alt="">` : poster(d.id)}<span class="insp-tag">${esc(I.budgetText(d.budget))}</span></div>
+    <div class="insp-body"><h3>${esc(d.name)}</h3><p class="muted small">${esc(d.country)}</p>
+    <p>${esc(d.pitch)}</p>
+    <ul class="insp-hi">${d.hi.map(h => `<li>${esc(h)}</li>`).join('')}</ul>
+    <p class="insp-meta">${ico('cal', 'sm')} Beste Zeit: ${esc(I.bestText(d.best))}<br>${ico('route', 'sm')} ${esc(I.travelText(d))}</p>
+    <div class="insp-wx" id="wx-${d.id}">${f.month ? `<button class="btn sm ghost" data-act="inspClimate" data-id="${d.id}">☀️ Wie war das Wetter im ${mon}?</button>` : ''}</div>
+    <div class="row-btns"><button class="btn sm primary" data-act="inspPlan" data-id="${d.id}">${ico('plus')} Als Reise planen</button><a class="btn sm ghost" href="https://de.wikivoyage.org/wiki/${encodeURIComponent(d.wiki)}" target="_blank" rel="noopener">${ico('ext')} Reiseführer</a></div></div></article>`).join('')}</div>`
+    : `<div class="empty"><p>Dazu passt nichts aus der Liste. Lockere einen Filter, z. B. die Anreise oder das Budget.</p></div>`);
+  if (!destImg) I.destImages().then(m => { destImg = m; for (const el of document.querySelectorAll('.insp-img[data-wiki]')) { const u = m[el.dataset.wiki]; if (u && !el.querySelector('img')) { const svg = el.querySelector('svg.cover'); const img = new Image(); img.loading = 'lazy'; img.alt = ''; img.src = u; img.onload = () => svg?.remove(); el.prepend(img); } } }).catch(() => { destImg = {}; });
+}
+async function inspClimate(id, btn) {
+  const d = I.DESTS.find(x => x.id === id), month = ui.insp.month, box = $('#wx-' + id);
+  if (!d || !month || !box) return;
+  box.innerHTML = '<span class="muted small">Wetter wird geladen …</span>';
+  try {
+    const c = await I.lastYearClimate(d, month);
+    const r = n => n == null ? '–' : Math.round(n);
+    box.innerHTML = `<div class="insp-clim"><b>${I.MONTHS_LONG[month - 1]} ${c.y}</b><span>☀️ ${r(c.max)} °C tags · ${r(c.min)} °C nachts</span><span>🌧️ ${plural(c.rainDays, 'Regentag', 'Regentage')}${c.sun != null ? ` · ☀ ${String(Math.round(c.sun * 10) / 10).replace('.', ',')} Std. Sonne/Tag` : ''}</span></div>`;
+  } catch { box.innerHTML = `<button class="btn sm ghost" data-act="inspClimate" data-id="${id}">Wetter gerade nicht erreichbar – nochmal</button>`; }
+}
+function inspPlan(id) {
+  const d = I.DESTS.find(x => x.id === id);
+  if (!d) return;
+  tripForm(null, { title: d.name, destination: d.country, loc: { lat: d.ll[0], lng: d.ll[1] }, notes: `Ideen:\n${d.hi.map(h => '• ' + h).join('\n')}` });
 }
 
 // ---------- Reise-Rückblick (in der App, als PDF und als Datei zum Teilen) ----------
@@ -1220,7 +1295,7 @@ function setLoc(lat, lng, fly, reverse) {
 
 const placeOpts = () => [['', '—'], ...(D?.places || []).map(p => [p.id, pLabel(p)])];
 
-function tripForm(t) {
+function tripForm(t, pre) {
   const cover = t?.coverId && D?.photos.find(p => p.id === t.coverId);
   formSheet({
     title: t ? 'Reise bearbeiten' : 'Neue Reise',
@@ -1235,8 +1310,8 @@ function tripForm(t) {
       { k: 'cover', label: 'Titelbild', type: 'photos', single: true },
       { k: 'notes', label: 'Notizen', type: 'textarea', ph: 'Flugdaten, Mietwagen, Ideen …' }
     ],
-    values: t ? { ...t, loc: t.center ? { lat: t.center[0], lng: t.center[1] } : null, cover: cover ? [cover] : [] } : { countdown: true },
-    center: t?.center,
+    values: t ? { ...t, loc: t.center ? { lat: t.center[0], lng: t.center[1] } : null, cover: cover ? [cover] : [] } : { countdown: true, ...pre },
+    center: t?.center || (pre?.loc ? [pre.loc.lat, pre.loc.lng] : undefined),
     pin: 'sight',
     onPick: x => { fill('#f_destination', x.label.split(',').slice(0, 2).join(',').trim()); fill('#f_title', x.name); },
     onSave: async v => {
@@ -1708,6 +1783,9 @@ const A = {
   closeSheet: () => closeSheet(),
   settings: openSettings,
   newTrip: () => tripForm(),
+  inspF: ({ k, v }) => { ui.insp[k] = k === 'kind' || k === 'travel' ? v || null : v ? +v : null; for (const b of document.querySelectorAll(`[data-act=inspF][data-k=${k}]`)) b.classList.toggle('on', b.dataset.v === v); renderInspList(); },
+  inspClimate: ({ id }) => inspClimate(id),
+  inspPlan: ({ id }) => inspPlan(id),
   editTrip: () => tripForm(D.t),
   quickAdd: openQuickAdd,
   addHotel: () => hotelForm(),

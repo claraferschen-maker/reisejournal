@@ -18,6 +18,7 @@ Eine persönliche Reisejournal-App für Handy und Computer. Sie läuft im Browse
 - **Ausgaben** nach Kategorie, auch in mehreren Währungen
 - **Wetter** automatisch für jeden Reisetag (Vorhersage ca. 2 Wochen vorher, danach gemessene Werte; Daten von Open-Meteo, ohne Schlüssel)
 - **Packliste & To-dos** mit Vorlagen (Strand, Stadt, Wandern oder eigene)
+- **Startseite mit drei Reitern:** Reisen (aktuell und geplant), **Erinnerungen** (alle vergangenen Reisen nach Jahr, mit Fotos, Tagebuch, Rückblick und Karte) und **Inspiration** (60 Reiseziele mit Filter nach Monat, Art, Anreise und Budget, Wetter vom Vorjahr und „Als Reise planen“)
 - **Tipps & Fotospots** für geplante Reisen: Sehenswertes, Aussichtspunkte, Strände und Natur aus OpenStreetMap mit Beschreibung und Foto von Wikipedia, Reiseführer-Abschnitte von Wikivoyage, „Gut zu wissen“ (Notruf, Steckdose, Währung, Trinkgeld, Verkehr), Sonnenzeiten und goldene Stunde – jeder Tipp mit einem Tipp auf die Wunschliste
 - **Reise-Rückblick**: Karte, Lieblingsorte, Wetter und jeder Tag auf einer Seite – als PDF speichern oder als einzelne HTML-Datei teilen (ohne Zimmer-, Buchungs- und Telefonnummern)
 - **„Heute vor einem Jahr“**: Erinnerungen an Fotos, Einträge und Orte vom gleichen Tag auf der Startseite
