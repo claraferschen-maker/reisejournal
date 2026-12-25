@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -239,7 +239,7 @@ async function renderHome(my) {
       ${rescue}
       ${memoryHtml(mems)}
       ${past.length ? years.map(y => `<section class="sec"><div class="sec-head"><h2>${y}</h2><span class="muted">${plural(past.filter(x => x.t.start.startsWith(y)).length, 'Reise', 'Reisen')}</span></div><div class="mem-trips">${past.filter(x => x.t.start.startsWith(y)).map(({ t, s }) => `<article class="mem-trip"><a href="#/trip/${esc(t.id)}" class="mem-trip-img">${coverHtml(t, covers[t.id])}<div class="mem-trip-in"><h3>${esc(t.title)}</h3><p>${esc([t.destination && t.destination !== t.title ? t.destination : '', U.fRange(t.start, t.end)].filter(Boolean).join(' · '))}</p><span class="status-pill past">${agoText(s.ago)}</span></div></a><div class="mem-trip-act"><a class="btn sm ghost" href="#/trip/${esc(t.id)}/photos">${ico('image')} Fotos</a><a class="btn sm ghost" href="#/trip/${esc(t.id)}/journal">${ico('book')} Tagebuch</a><a class="btn sm sea" href="#/trip/${esc(t.id)}/review">${ico('star')} Rückblick</a></div></article>`).join('')}</div></section>`).join('')
-        : `<div class="empty">${ico('heart')}<h2>Noch keine Erinnerungen</h2><p>Sobald eine Reise vorbei ist, landet sie hier – mit Fotos, Tagebuch und Rückblick.</p></div>`}
+        : `<div class="empty">${ico('heart')}<h2>Noch keine Erinnerungen</h2><p>Sobald eine Reise vorbei ist, landet sie hier – mit Fotos, Tagebuch und Rückblick.</p><p class="muted small">Eine Reise verloren? Hast du ihren Rückblick als Datei geteilt, kannst du sie daraus wiederherstellen.</p><button class="btn" data-act="importReview">${ico('upload')} Reise aus Rückblick-Datei</button></div>`}
       ${past.some(x => x.t.center) ? '<section class="sec"><div class="sec-head"><h2>Hier warst du schon</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
     </main>${fab}`;
     worldMap(past.map(x => x.t));
@@ -1714,7 +1714,132 @@ async function exportBackup() {
   toast(`Backup fertig (${fmtBytes(zip.size)})`);
   await U.saveFile(zip, `Reisejournal-Backup-${U.today()}.zip`);
 }
+// ---------- Reise aus einer geteilten Rückblick-Datei wiederherstellen ----------
+const DE_MON = { jan: 1, feb: 2, mär: 3, mae: 3, mar: 3, apr: 4, mai: 5, jun: 6, jul: 7, aug: 8, sep: 9, okt: 10, nov: 11, dez: 12 };
+const monOf = w => DE_MON[(w || '').toLowerCase().slice(0, 3)] || 0;
+const pad2 = n => String(n).padStart(2, '0');
+function dataUrlFile(src, name, ts) {
+  const [head, b64] = src.split(',');
+  const bin = atob(b64), arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new File([arr], name, { type: (head.match(/data:([^;]+)/) || [])[1] || 'image/jpeg', lastModified: ts });
+}
+function parseReview(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const art = doc.querySelector('article.review');
+  if (!art) throw new Error('Das ist keine Rückblick-Datei aus dem Reisejournal.');
+  const txt = el => (el?.textContent || '').trim();
+  const title = txt(art.querySelector('.rv-hero-in h1')) || 'Wiederhergestellte Reise';
+  const parts = txt(art.querySelector('.rv-hero-in p')).split(' · ');
+  const range = parts.findLast(x => /\d{4}/.test(x)) || '';
+  const destination = parts.filter(x => x !== range).join(' · ');
+  const ds = [...range.matchAll(/(\d{1,2})\.\s*([A-Za-zÄäÖöÜü]+)?\.?\s*(\d{4})?/g)].map(m => ({ d: +m[1], m: monOf(m[2]), y: +m[3] || 0 }));
+  if (!ds.length) throw new Error('Die Reisedaten konnten nicht gelesen werden.');
+  const E = ds.at(-1), S = ds[0];
+  if (!S.m) S.m = E.m;
+  if (!S.y) S.y = S.m > E.m ? E.y - 1 : E.y;
+  const iso = o => `${o.y}-${pad2(o.m)}-${pad2(o.d)}`;
+  const start = iso(S), end = iso(E);
+  const dayIso = (d, m) => iso({ d, m, y: m > E.m ? E.y - 1 : E.y });
+  // Kategorie über das Symbol erkennen
+  const pathCat = {};
+  for (const k of Object.keys(CATS)) { const d = (ico(k).match(/d="([^"]+)"/) || [])[1]; if (d && !pathCat[d]) pathCat[d] = k; }
+  const catOf = el => pathCat[el?.querySelector('path')?.getAttribute('d')] || 'other';
+  const places = new Map(), photos = [], seen = new Map(), entries = [], dayKm = [];
+  const addPhoto = (src, date, extra = {}) => {
+    if (!src?.startsWith('data:image')) return;
+    if (seen.has(src)) { Object.assign(seen.get(src), extra); return; }
+    const o = { src, date, ...extra }; seen.set(src, o); photos.push(o);
+  };
+  const cover = art.querySelector('img.rv-cover')?.getAttribute('src');
+  for (const sec of art.querySelectorAll('.rv-day')) {
+    const m = txt(sec.querySelector('.rv-day-head span')).match(/(\d{1,2})\.\s*([A-Za-zÄäÖöÜü]+)/);
+    if (!m) continue;
+    const date = dayIso(+m[1], monOf(m[2]));
+    const km = txt(sec.querySelector('.rv-meta')).match(/([\d.,]+)\s*(km|m) unterwegs/);
+    if (km) dayKm.push({ date, m: parseFloat(km[1].replace(/\./g, '').replace(',', '.')) * (km[2] === 'km' ? 1000 : 1) });
+    for (const pl of sec.querySelectorAll('.rv-pl')) { const n = txt(pl); if (!places.has(n)) places.set(n, { label: n, cat: catOf(pl), date }); }
+    for (const e of sec.querySelectorAll('.rv-entry')) entries.push({ date, title: txt(e.querySelector('h4')), mood: Math.max(0, MOODS.indexOf(txt(e.querySelector('.rv-mood')))), text: txt(e.querySelector('p')) });
+    for (const img of sec.querySelectorAll('.rv-grid img')) addPhoto(img.getAttribute('src'), date);
+  }
+  for (const el of art.querySelectorAll('.rv-place')) {
+    const b = txt(el.querySelector('b')), fav = b.startsWith('♥'), n = b.replace(/^♥\s*/, '');
+    const sm = [...el.querySelectorAll('small')].map(txt);
+    const p = places.get(n) || { label: n, cat: catOf(el.querySelector('.rv-place-ico')) };
+    Object.assign(p, { fav, rating: (sm[0]?.match(/★/g) || []).length, prices: sm[1] || '' });
+    places.set(n, p);
+    const img = el.querySelector('img')?.getAttribute('src');
+    if (img) addPhoto(img, p.date || start, { place: n });
+  }
+  let map = { routes: [], places: [], center: null };
+  for (const sc of doc.querySelectorAll('script')) { const m = sc.textContent.match(/var d=(\{[\s\S]*?\});/); if (m) { try { map = JSON.parse(m[1]); } catch { /* egal */ } } }
+  for (const mp of map.places || []) {
+    const p = places.get(mp.n) || { label: mp.n, cat: Object.keys(CATS).find(k => CATS[k].color === mp.c) || 'other' };
+    p.lat = mp.ll[0]; p.lng = mp.ll[1];
+    places.set(mp.n, p);
+  }
+  for (const p of places.values()) p.name = p.label.split(' · ')[0];
+  // Routen den Tagen über die Strecke zuordnen
+  const free = [...dayKm];
+  const routes = (map.routes || []).map(r => {
+    const pts = r.p.map(x => [x[0], x[1]]);
+    const len = U.pathLength(pts);
+    let best = -1, err = Infinity;
+    free.forEach((d, i) => { const e = Math.abs(d.m - len) / Math.max(d.m, len, 1); if (e < err) { err = e; best = i; } });
+    const date = best >= 0 && err < 0.2 ? free.splice(best, 1)[0].date : start;
+    return { points: pts, color: r.c, distance: len, date };
+  });
+  return { title, destination, start, end, center: map.center, cover, places: [...places.values()], entries, photos, routes };
+}
+async function importReviewFile(file) {
+  toast('Rückblick wird gelesen …', 60000);
+  const r = parseReview(await file.text());
+  toast('Rückblick gelesen', 800);
+  const trips = await db.all('trips');
+  const same = trips.find(t => t.title === r.title && t.start === r.start);
+  const orphan = same ? null : (await orphanTrips(trips)).find(o => o.start && o.start <= r.end && o.end >= r.start);
+  const msg = `„${r.title}“ (${U.fRange(r.start, r.end)}) wiederherstellen?\n\nIn der Datei: ${plural(r.places.length, 'Ort', 'Orte')}, ${plural(r.routes.length, 'Route', 'Routen')}, ${plural(r.entries.length, 'Tagebucheintrag', 'Tagebucheinträge')}, ${plural(r.photos.length + (r.cover ? 1 : 0), 'Foto', 'Fotos')}.${same ? '\n\nDie Reise gibt es schon – es wird nur ergänzt, was fehlt.' : ''}`;
+  if (!await ask(msg, 'Wiederherstellen', false)) return;
+  const id = same?.id || orphan?.id || U.uid();
+  const t = same || { id, title: r.title, destination: r.destination, start: r.start, end: r.end, startTime: '', countdown: true, center: r.center, currency: 'EUR', companions: '', notes: '', packing: [], restored: 'review' };
+  await db.put('trips', t);
+  const has = async st => (await db.all(st)).filter(x => x.tripId === id);
+  const oldPlaces = await has('places'), oldRoutes = await has('routes'), oldEntries = await has('entries'), oldPhotos = await has('photos'), oldHotels = await has('hotels');
+  const placeIds = {};
+  let nP = 0, nR = 0, nE = 0;
+  for (const p of r.places) {
+    const ex = oldPlaces.find(x => normName(x.name) === normName(p.name) && (x.date || '') === (p.date || '') || (x.lat != null && p.lat != null && Math.abs(x.lat - p.lat) < 2e-4 && Math.abs(x.lng - p.lng) < 2e-4));
+    if (ex) { placeIds[p.label] = ex.id; continue; }
+    const o = { id: U.uid(), tripId: id, name: p.name, cat: p.cat, status: 'visited', date: p.date || '', lat: p.lat ?? null, lng: p.lng ?? null, fav: !!p.fav, rating: p.rating || 0, prices: p.prices || '', notes: '', comments: [], source: 'review' };
+    if (o.lat == null) { delete o.lat; delete o.lng; }
+    await db.put('places', o); placeIds[p.label] = o.id; nP++;
+  }
+  if (!oldHotels.length) {
+    const h = r.places.find(p => p.cat === 'hotel' && p.lat != null);
+    if (h) await db.put('hotels', { id: U.uid(), tripId: id, name: h.name, checkIn: r.start, checkOut: r.end, lat: h.lat, lng: h.lng, address: '', source: 'review' });
+  }
+  if (!oldRoutes.length) for (const [i, x] of r.routes.entries()) { await db.put('routes', { id: U.uid(), tripId: id, name: `Route · ${U.fWeek(x.date)}`, date: x.date, points: x.points, color: x.color || ROUTE_COLORS[i % ROUTE_COLORS.length], distance: x.distance, duration: 0, source: 'review' }); nR++; }
+  for (const e of r.entries) {
+    if (oldEntries.some(x => x.date === e.date && (x.title || '') === e.title)) continue;
+    await db.put('entries', { id: U.uid(), tripId: id, date: e.date, title: e.title, text: e.text, mood: e.mood, weather: '', memos: [], comments: [], source: 'review' }); nE++;
+  }
+  let nF = 0;
+  if (!oldPhotos.length) {
+    const noon = d => U.parseDate(d).getTime() + 12 * 36e5;
+    if (r.cover) { const [cid] = await addPhotos([dataUrlFile(r.cover, 'titelbild.jpg', noon(r.start))], id); if (cid) { t.coverId = cid; await db.put('trips', t); nF++; } }
+    for (const [i, ph] of r.photos.entries()) {
+      const ids = await addPhotos([dataUrlFile(ph.src, `rueckblick-${i + 1}.jpg`, noon(ph.date) + i * 6e4)], id, ph.place && placeIds[ph.place] ? { placeId: placeIds[ph.place] } : {});
+      nF += ids.length;
+    }
+  }
+  persistOnce();
+  toast(`Wiederhergestellt: ${plural(nP, 'Ort', 'Orte')}, ${plural(nR, 'Route', 'Routen')}, ${plural(nE, 'Eintrag', 'Einträge')}, ${plural(nF, 'Foto', 'Fotos')}`, 6000);
+  closeAll();
+  location.hash = `#/trip/${id}`;
+}
+
 async function importBackup(file) {
+  if (/\.(html?|_)$/i.test(file.name) || file.type === 'text/html' || /^\s*</.test(await file.slice(0, 200).text())) return importReviewFile(file);
   try {
     toast('Backup wird gelesen …', 60000);
     const files = await U.readZip(file);
@@ -1767,7 +1892,7 @@ async function openSettings() {
     <p>Reisen, Fotos und Routen werden nur auf diesem Gerät gespeichert, nicht in einer Cloud. Mach regelmäßig ein Backup, vor allem nach einer Reise, und bewahre es z. B. in iCloud Drive oder Google Drive auf. Mit dem Backup kannst du alles auch auf ein anderes Gerät übertragen.</p>
     ${est ? `<p class="muted small">Belegt: ${fmtBytes(est.usage || 0)}${est.quota ? ` von ca. ${fmtBytes(est.quota)}` : ''}</p>` : ''}
     <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv – der Browser löscht deine Daten nicht von selbst.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
-    <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>
+    <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button><button class="btn" data-act="importReview">${ico('heart')} Reise aus Rückblick-Datei</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>
     <h3>GPS-Routen</h3>
     <p>Die Aufzeichnung läuft, solange das Reisejournal geöffnet ist; der Bildschirm bleibt dabei an. Wird das Handy gesperrt, pausiert sie – öffnest du die App wieder, geht es weiter. Für lange Touren eignet sich eine Tracking-App, deren GPX-Datei du hier importierst.</p>
     <h3>Quellen</h3>
@@ -1971,6 +2096,7 @@ const A = {
   },
   exportBackup: () => exportBackup().catch(e => toast('Backup fehlgeschlagen: ' + e.message, 5000)),
   importBackup: () => pickFiles('', false).then(([f]) => f && importBackup(f)),
+  importReview: () => pickFiles('', false).then(([f]) => f && importReviewFile(f)),
   persist: async () => { const ok = await navigator.storage?.persist?.().catch(() => false); toast(ok ? 'Speicher ist jetzt dauerhaft gesichert' : 'Der Browser hat es abgelehnt – installiere das Reisejournal als App.', 5000); closeSheet(); },
   install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; closeSheet(); }
 };
