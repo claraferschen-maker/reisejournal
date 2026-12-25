@@ -24,15 +24,16 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
 const urls = new Map();
+const VID_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#0b3440"/><path d="M26 22l18 10-18 10z" fill="#fff"/></svg>';
 function purl(p, full) {
   const k = p.id + (full ? 'f' : 't');
   let u = urls.get(k);
-  if (!u) { u = URL.createObjectURL(full ? p.blob : (p.thumb || p.blob)); urls.set(k, u); }
+  if (!u) { u = URL.createObjectURL(full ? p.blob : (p.thumb || (p.video ? new Blob([VID_SVG], { type: 'image/svg+xml' }) : p.blob))); urls.set(k, u); }
   return u;
 }
 function killMap(m) { try { m.stop(); m.remove(); } catch { /* schon entfernt */ } }
@@ -138,20 +139,49 @@ function pickFiles(accept = 'image/*', multiple = true) {
   });
 }
 
+// Video: Datei unverändert speichern, dazu ein Vorschaubild aus der ersten Sekunde
+function processVideo(file) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    let done = false;
+    const finish = thumb => {
+      if (done) return; done = true;
+      const out = { blob: file, thumb, w: v.videoWidth || 0, h: v.videoHeight || 0, takenAt: file.lastModified || Date.now(), video: true, mime: file.type || 'video/mp4', dur: isFinite(v.duration) ? Math.round(v.duration) : 0 };
+      URL.revokeObjectURL(url); v.removeAttribute('src'); v.load();
+      resolve(out);
+    };
+    v.muted = true; v.playsInline = true; v.preload = 'auto';
+    v.onloadeddata = () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); } catch { finish(null); } };
+    v.onseeked = () => {
+      const k = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight, 1));
+      const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(v.videoWidth * k)); c.height = Math.max(1, Math.round(v.videoHeight * k));
+      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => finish(b), 'image/jpeg', 0.8); } catch { finish(null); }
+    };
+    v.onerror = () => { if (done) return; done = true; URL.revokeObjectURL(url); reject(new Error('Video nicht lesbar')); };
+    setTimeout(() => finish(null), 8000);
+    v.src = url;
+  });
+}
+const isVid = p => !!p?.video;
+const fDur = s => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : '';
+
 async function addPhotos(files, tripId, link = {}) {
   if (!files.length) return [];
   const ids = []; let geo = 0, bad = 0;
   for (let i = 0; i < files.length; i++) {
-    toast(files.length > 1 ? `Foto ${i + 1} von ${files.length} wird gespeichert …` : 'Foto wird gespeichert …', 60000);
+    const what = files[i].type.startsWith('video/') ? 'Video' : 'Foto';
+    toast(files.length > 1 ? `${what} ${i + 1} von ${files.length} wird gespeichert …` : `${what} wird gespeichert …`, 60000);
     try {
-      const r = await U.processPhoto(files[i]);
+      const r = files[i].type.startsWith('video/') ? await processVideo(files[i]) : await U.processPhoto(files[i]);
       const p = { id: U.uid(), tripId, caption: '', comments: [], ...r, ...link };
       if (p.lat == null) { delete p.lat; delete p.lng; } else geo++;
       await db.put('photos', p);
       ids.push(p.id);
     } catch { bad++; }
   }
-  toast(`${plural(ids.length, 'Foto', 'Fotos')} gespeichert${geo ? ` · ${geo} mit Standort auf der Karte` : ''}${bad ? ` · ${bad} nicht lesbar` : ''}`);
+  const nv = files.filter(f => f.type.startsWith('video/')).length;
+  toast(`${nv && nv === ids.length ? plural(ids.length, 'Video', 'Videos') : nv ? plural(ids.length, 'Datei', 'Dateien') : plural(ids.length, 'Foto', 'Fotos')} gespeichert${geo ? ` · ${geo} mit Standort auf der Karte` : ''}${bad ? ` · ${bad} nicht lesbar` : ''}`);
   persistOnce();
   return ids;
 }
@@ -910,8 +940,8 @@ function carCard(c, d) {
     <div class="btns"><button class="btn sm sea" data-act="carPark" data-id="${esc(c.id)}">${ico('locate', 'sm')} Hier geparkt</button>${pk ? `<a class="btn sm" href="https://www.google.com/maps/dir/?api=1&destination=${pk.lat},${pk.lng}&travelmode=walking" target="_blank" rel="noopener">${ico('ext', 'sm')} Zum Auto</a><button class="btn sm" data-act="showOnMap" data-lat="${pk.lat}" data-lng="${pk.lng}">${ico('map', 'sm')} Karte</button>` : ''}</div>
     ${c.notes ? `<p class="notes" style="margin-top:12px">${esc(c.notes)}</p>` : ''}
     <h4 class="sub">Schäden bei Übernahme</h4>
-    ${ph.length ? `<div class="grid">${ph.map(p => `<button data-act="lb" data-scope="car" data-sid="${esc(c.id)}" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt=""></button>`).join('')}</div><p class="hint">Aufgenommen ${esc(U.fStamp(ph[0].takenAt || ph[0].createdAt))}</p>` : '<p class="muted small">Fotografiere Kratzer und Dellen vor der Abfahrt – falls es bei der Rückgabe Fragen gibt.</p>'}
-    <div class="btns"><button class="btn sm" data-act="carPhotos" data-id="${esc(c.id)}">${ico('camera', 'sm')} Schadensfotos</button></div>
+    ${ph.length ? `<div class="grid">${ph.map(p => `<button class="${isVid(p) ? 'vid' : ''}" data-act="lb" data-scope="car" data-sid="${esc(c.id)}" data-id="${esc(p.id)}" aria-label="${isVid(p) ? 'Video abspielen' : 'Foto öffnen'}"><img loading="lazy" src="${purl(p)}" alt="">${isVid(p) ? `<span class="vid-badge">▶ ${fDur(p.dur)}</span>` : ''}</button>`).join('')}</div><p class="hint">Aufgenommen ${esc(U.fStamp(ph[0].takenAt || ph[0].createdAt))}</p>` : '<p class="muted small">Fotografiere oder filme Kratzer und Dellen vor der Abfahrt – ein Video einmal rund ums Auto ist bei der Rückgabe der beste Beweis.</p>'}
+    <div class="btns"><button class="btn sm" data-act="carPhotos" data-id="${esc(c.id)}">${ico('camera', 'sm')} Fotos & Videos</button></div>
   </article>`;
 }
 function carForm(c) {
@@ -932,7 +962,7 @@ function carForm(c) {
       { type: 'row', fields: [{ k: 'bookedOn', label: 'Gebucht am', type: 'date' }, { k: 'bookedVia', label: 'Gebucht bei', ph: 'z. B. Check24' }] },
       { k: 'phone', label: 'Telefon Vermieter / Pannenhilfe', type: 'tel' },
       { k: 'notes', label: 'Notizen', type: 'textarea', rows: 3, ph: 'Kindersitz, Zusatzfahrer, Schlüsselübergabe …' },
-      { k: 'photos', label: 'Fotos von Schäden bei Übernahme', type: 'photos', hint: 'Diese Fotos erscheinen nicht in der Foto-Galerie der Reise.' }
+      { k: 'photos', label: 'Fotos & Videos von Schäden bei Übernahme', type: 'photos', accept: 'image/*,video/*', hint: 'Erscheinen nicht in der Foto-Galerie der Reise. Tipp: ein Video einmal rund ums Auto.' }
     ],
     values: c ? { ...c, photos } : { pickDate: D.t.start, retDate: D.t.end },
     onSave: async v => {
@@ -1173,12 +1203,15 @@ function openLightbox(list, id) {
   const el = document.createElement('div');
   el.className = 'lb'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Fotos'); el.tabIndex = -1;
   el.innerHTML = `<div class="lb-top"><button class="icon-btn" data-act="lbClose" aria-label="Schließen">${ico('close')}</button><span id="lbN"></span><button class="icon-btn" data-act="lbComments" aria-label="Kommentare">${ico('chat')}</button><button class="icon-btn" data-act="lbEdit" aria-label="Foto bearbeiten">${ico('edit')}</button></div>
-  <div class="lb-track">${list.map(p => `<figure class="lb-slide" style="margin:0"><div class="img"><img src="${purl(p, true)}" alt="${esc(p.caption || '')}" loading="lazy"></div><figcaption class="lb-cap">${p.caption ? `<p>${esc(p.caption)}</p>` : ''}<small>${esc([U.fStamp(p.takenAt), pname(p.placeId), p.comments?.length && plural(p.comments.length, 'Kommentar', 'Kommentare')].filter(Boolean).join(' · '))}${p.lat != null ? ` · <a href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">Aufnahmeort</a>` : ''}</small><div class="btns"><button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbCover">Als Titelbild</button><button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbDelete">${ico('trash', 'sm')} Löschen</button></div></figcaption></figure>`).join('')}</div>`;
+  <div class="lb-track">${list.map(p => `<figure class="lb-slide" style="margin:0"><div class="img">${isVid(p) ? `<video src="${purl(p, true)}" poster="${p.thumb ? purl(p) : ''}" controls playsinline preload="metadata"></video>` : `<img src="${purl(p, true)}" alt="${esc(p.caption || '')}" loading="lazy">`}</div><figcaption class="lb-cap">${p.caption ? `<p>${esc(p.caption)}</p>` : ''}<small>${esc([U.fStamp(p.takenAt), pname(p.placeId), p.comments?.length && plural(p.comments.length, 'Kommentar', 'Kommentare')].filter(Boolean).join(' · '))}${p.lat != null ? ` · <a href="${U.gmaps(p.lat, p.lng)}" target="_blank" rel="noopener">Aufnahmeort</a>` : ''}</small><div class="btns">${isVid(p) ? '' : '<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbCover">Als Titelbild</button>'}<button class="btn sm ghost" style="color:#fff;border-color:rgba(255,255,255,.35)" data-act="lbDelete">${ico('trash', 'sm')} Löschen</button></div></figcaption></figure>`).join('')}</div>`;
   document.body.append(el);
   document.body.style.overflow = 'hidden';
   const track = el.querySelector('.lb-track');
   LB = { el, list, track, i: Math.max(0, list.findIndex(p => p.id === id)) };
-  const upd = () => { LB.i = Math.min(list.length - 1, Math.round(track.scrollLeft / Math.max(1, track.clientWidth))); el.querySelector('#lbN').textContent = `${LB.i + 1} / ${list.length}`; };
+  const upd = () => {
+    LB.i = Math.min(list.length - 1, Math.round(track.scrollLeft / Math.max(1, track.clientWidth))); el.querySelector('#lbN').textContent = `${LB.i + 1} / ${list.length}`;
+    el.querySelectorAll('video').forEach((v, j) => { if (v.closest('.lb-slide') !== track.children[LB.i] && !v.paused) v.pause(); });
+  };
   track.addEventListener('scroll', upd, { passive: true });
   const start = LB.i;
   requestAnimationFrame(() => { track.scrollTo({ left: start * track.clientWidth, behavior: 'auto' }); LB.i = start; el.querySelector('#lbN').textContent = `${start + 1} / ${list.length}`; el.focus(); });
@@ -1214,7 +1247,7 @@ function fieldHtml(f, vals) {
       <div class="loc-row"><span id="locTxt">Tippe auf die Karte oder suche oben</span><button type="button" class="btn sm" data-act="locMe">${ico('locate', 'sm')} Mein Standort</button><button type="button" class="btn sm ghost" data-act="locClear" aria-label="Ort entfernen">${ico('close', 'sm')}</button></div>
       <div class="loc-link"><input id="locLink" type="text" inputmode="url" autocomplete="off" placeholder="… oder Google-Maps-Link / Koordinaten einfügen" aria-label="Google-Maps-Link oder Koordinaten"></div>
     </div>${hint}</div>`;
-    case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="image/*"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
+    case 'photos': return `<div class="fld"><span class="lbl">${esc(f.label)}</span><div class="thumbs" id="ph_${f.k}">${(v || []).map(p => `<div class="t${isVid(p) ? ' vid' : ''}" data-pid="${esc(p.id)}"><img src="${purl(p)}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`).join('')}<label class="pick" aria-label="Fotos auswählen">${ico('camera')}<input type="file" accept="${f.accept || 'image/*'}"${f.single ? '' : ' multiple'} id="${id}"></label></div>${hint}</div>`;
     case 'voice': return `<div class="fld voice"><div class="btns" style="margin-top:-6px">${SR ? `<button type="button" class="btn sm" id="dictBtn" data-act="dictate" data-target="f_${f.target}">${ico('mic', 'sm')} Diktieren</button>` : ''}<button type="button" class="btn sm" id="memoBtn" data-act="memoRec">${ico('rec', 'sm')} Sprachnotiz aufnehmen</button><button type="button" class="btn sm" data-act="tidy" data-target="f_${f.target}">${ico('check', 'sm')} Text aufräumen</button></div><div class="memos" id="memoList"></div><p class="hint">${SR ? '„Diktieren“ schreibt mit, was du sagst, und räumt „äh“ und Wiederholungen automatisch weg (braucht Internet). Sag „Punkt“, „Komma“ oder „neuer Absatz“ für Satzzeichen. Eine Sprachnotiz speichert deine Stimme zum Anhören.' : 'Eine Sprachnotiz speichert deine Stimme zum späteren Anhören. Zum Diktieren kannst du auch die Mikrofon-Taste deiner Tastatur nutzen.'}</p></div>`;
     case 'hint': return `<p class="hint" style="margin:-6px 0 16px">${esc(f.label)}</p>`;
     default: return `<div class="fld">${lab}<input id="${id}" type="${f.type || 'text'}" value="${esc(v)}" placeholder="${esc(f.ph || '')}"${f.type === 'url' ? ' inputmode="url" autocomplete="off"' : ''}${f.ac === false ? ' autocomplete="off"' : ''}>${hint}</div>`;
@@ -1259,7 +1292,7 @@ function formSheet({ title, fields, values = {}, onSave, onDelete, delAsk, delLa
         const key = U.uid();
         list.push({ key, file });
         const url = URL.createObjectURL(file);
-        box.querySelector('.pick').insertAdjacentHTML('beforebegin', `<div class="t new" data-key="${key}"><img src="${url}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`);
+        box.querySelector('.pick').insertAdjacentHTML('beforebegin', file.type.startsWith('video/') ? `<div class="t new vid" data-key="${key}"><video src="${url}#t=0.5" muted playsinline preload="metadata"></video><button type="button" data-act="phToggle" aria-label="Video entfernen">${ico('close')}</button></div>` : `<div class="t new" data-key="${key}"><img src="${url}" alt=""><button type="button" data-act="phToggle" aria-label="Foto entfernen">${ico('close')}</button></div>`);
       }
       e.target.value = '';
     });
@@ -1728,7 +1761,7 @@ async function exportBackup() {
     const rows = await db.all(s);
     if (s === 'photos') {
       data.stores.photos = rows.map(({ blob, thumb, ...r }) => r);
-      for (const p of rows) { files.push({ name: `photos/${p.id}.jpg`, data: p.blob }); if (p.thumb) files.push({ name: `thumbs/${p.id}.jpg`, data: p.thumb }); }
+      for (const p of rows) { files.push({ name: `photos/${p.id}.${p.video ? 'vid' : 'jpg'}`, data: p.blob }); if (p.thumb) files.push({ name: `thumbs/${p.id}.jpg`, data: p.thumb }); }
     } else if (s === 'entries') {
       data.stores.entries = rows.map(e => ({ ...e, memos: (e.memos || []).map(({ blob, ...m }) => { files.push({ name: `audio/${m.id}`, data: blob }); return { ...m, type: blob.type }; }) }));
     } else data.stores[s] = rows;
@@ -1883,10 +1916,10 @@ async function importBackup(file) {
     }
     for (const s of [...STORES, ...GLOBAL]) for (const row of data.stores[s] || []) {
       if (s === 'photos') {
-        const b = files[`photos/${row.id}.jpg`]; if (!b) continue;
-        row.blob = new Blob([b], { type: 'image/jpeg' });
+        const b = files[`photos/${row.id}.${row.video ? 'vid' : 'jpg'}`]; if (!b) continue;
+        row.blob = new Blob([b], { type: row.video ? row.mime || 'video/mp4' : 'image/jpeg' });
         const th = files[`thumbs/${row.id}.jpg`];
-        row.thumb = th ? new Blob([th], { type: 'image/jpeg' }) : row.blob;
+        row.thumb = th ? new Blob([th], { type: 'image/jpeg' }) : row.video ? null : row.blob;
       }
       if (s === 'entries') row.memos = (row.memos || []).map(m => { const a = files[`audio/${m.id}`]; return a ? { ...m, blob: new Blob([a], { type: m.type || 'audio/webm' }) } : null; }).filter(Boolean);
       await db.raw(s, row);
@@ -1944,7 +1977,7 @@ const A = {
   addCar: () => carForm(),
   editCar: ({ id }) => carForm(D.cars.find(c => c.id === id)),
   carPark: ({ id }) => carPark(id),
-  async carPhotos({ id }) { const files = await pickFiles('image/*', true); if (files.length) { await addPhotos(files, D.t.id, { carId: id }); refresh(); } },
+  async carPhotos({ id }) { const files = await pickFiles('image/*,video/*', true); if (files.length) { await addPhotos(files, D.t.id, { carId: id }); refresh(); } },
   packTpl: openPackTemplates,
   packUse: ({ id }) => usePackTemplate(id),
   async packTplDel({ id }) { const x = await db.get('templates', id); if (x && await ask(`Vorlage „${x.name}“ löschen?`)) { await db.del('templates', id); closeAll(); openPackTemplates(); } },
