@@ -24,6 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
+const APP_VERSION = 21;
 const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -1753,7 +1754,10 @@ async function openSettings() {
   const persisted = await navigator.storage?.persisted?.().catch(() => false);
   const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const counts = Object.fromEntries(await storeCounts());
+  const seeded = (() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
+    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
     <h3>Als App installieren</h3>
     ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
       : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
@@ -1761,7 +1765,6 @@ async function openSettings() {
       : '<p>Wähle im Browser-Menü „App installieren“ oder „Zum Startbildschirm hinzufügen“.</p>'}
     <h3>Deine Daten</h3>
     <p>Reisen, Fotos und Routen werden nur auf diesem Gerät gespeichert, nicht in einer Cloud. Mach regelmäßig ein Backup, vor allem nach einer Reise, und bewahre es z. B. in iCloud Drive oder Google Drive auf. Mit dem Backup kannst du alles auch auf ein anderes Gerät übertragen.</p>
-    <p class="muted small">Gespeichert: ${(await storeCounts()).map(([k, n]) => `${k} ${n}`).join(' · ')} · rj.seeded ${(() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })()}</p>
     ${est ? `<p class="muted small">Belegt: ${fmtBytes(est.usage || 0)}${est.quota ? ` von ca. ${fmtBytes(est.quota)}` : ''}</p>` : ''}
     <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv – der Browser löscht deine Daten nicht von selbst.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
     <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>

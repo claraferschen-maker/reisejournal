@@ -1,5 +1,5 @@
 // Service Worker: App startet auch offline; Kartenkacheln werden zwischengespeichert.
-const VERSION = 'rj-v20';
+const VERSION = 'rj-v21';
 const TILES = 'rj-tiles-v2'; // alte Kacheln (mit CARTO-Fehlerbild) werden verworfen
 const SHELL = ['./', 'index.html', 'style.css', 'review.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/map.js', 'js/weather.js', 'js/tips.js', 'js/inspire.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/layers.png', 'vendor/images/layers-2x.png', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const TILE_HOSTS = /(tile\.openstreetmap\.org|server\.arcgisonline\.com)$/;
@@ -26,7 +26,8 @@ self.addEventListener('fetch', e => {
 
   // Eigene Dateien: erst Netz (für Updates), sonst Cache (offline)
   if (url.origin === location.origin) {
-    e.respondWith(fetch(req).then(res => {
+    // no-cache: der Browser fragt immer beim Server nach, statt bis zu 10 Minuten eine alte Kopie zu nehmen
+    e.respondWith(fetch(url.href, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
       if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html'))));
