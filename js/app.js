@@ -195,7 +195,7 @@ function statusBlock(t, s, tag) {
     top = 'Gerade unterwegs';
     bottom = `<span class="status-pill">Tag ${s.day} von ${s.total}</span><div class="progress"><i style="width:${Math.round(s.day / s.total * 100)}%"></i></div>`;
   } else {
-    top = 'Erinnerung';
+    top = s.ago <= 30 ? 'Willkommen zurück' : 'Erinnerung';
     bottom = `<span class="status-pill past">${agoText(s.ago)}</span>`;
   }
   return `<div class="kicker">${top}</div><${tag}>${esc(t.title)}</${tag}><p class="dates">${dest}${esc(U.fRange(t.start, t.end))} · ${plural(s.total, 'Tag', 'Tage')}</p>${bottom}`;
@@ -219,7 +219,8 @@ async function renderHome(my) {
   const cur = list.filter(x => x.s.phase === 'now').sort(byStart);
   const soon = list.filter(x => x.s.phase === 'soon').sort(byStart);
   const past = list.filter(x => x.s.phase === 'past').sort(byStart).reverse();
-  const feat = cur[0] || soon[0];
+  // Gerade beendete Reise bleibt 30 Tage groß oben, solange nichts Neues geplant ist
+  const feat = cur[0] || soon[0] || (past[0] && past[0].s.ago <= 30 ? past[0] : null);
   document.body.className = 'home';
   const heroHtml = feat
     ? `<a class="hero" href="#/trip/${esc(feat.t.id)}">${coverHtml(feat.t, covers[feat.t.id])}<div class="hero-in">${statusBlock(feat.t, feat.s, 'h2')}</div></a>`
@@ -230,7 +231,7 @@ async function renderHome(my) {
     ${memoryHtml(mems)}
     ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
     ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
-    ${tripSection('Erinnerungen', past, covers)}
+    ${tripSection('Erinnerungen', past.filter(x => x !== feat), covers)}
     ${trips.some(t => t.center) ? '<section class="sec"><div class="sec-head"><h2>Deine Reisekarte</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
   </main>
   <button class="fab" data-act="newTrip">${ico('plus')}<span>Neue Reise</span></button>`;
