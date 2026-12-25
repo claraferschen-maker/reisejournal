@@ -18,7 +18,8 @@ function open() {
       for (const s of GLOBAL) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s, { keyPath: 'id' });
     };
     req.onsuccess = () => { const d = req.result; d.onversionchange = () => { d.close(); location.reload(); }; resolve(d); };
-    req.onblocked = () => console.warn('Datenbank-Update wartet auf andere geöffnete Tabs');
+    // Eine ältere, noch geöffnete Instanz der App hält die Datenbank fest: Bescheid geben statt still zu warten
+    req.onblocked = () => dispatchEvent(new Event('rj-db-blocked'));
     req.onerror = () => reject(req.error);
   });
   return opening;

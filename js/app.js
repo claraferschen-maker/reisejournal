@@ -1905,6 +1905,9 @@ async function seed() {
   await db.put('trips', { id: U.uid(), title: 'Fuerteventura', destination: 'Kanarische Inseln, Spanien', start: '2026-12-13', end: '2026-12-20', startTime: '', countdown: true, center: [28.36, -14.02], currency: 'EUR', companions: '', notes: '', packing: [], seed: true });
 }
 
+addEventListener('rj-db-blocked', () => {
+  app.innerHTML = `<div class="wrap"><div class="empty">${ico('settings')}<h2>Kurz neu starten, bitte</h2><p>Das Reisejournal wurde aktualisiert, aber eine ältere Version der App ist noch im Hintergrund geöffnet. Deine Reisen sind sicher gespeichert – sie werden nur gerade nicht angezeigt.</p><p style="text-align:left;max-width:420px;margin:12px auto"><b>So geht’s:</b><br>1. Öffne die Übersicht der zuletzt benutzten Apps (Viereck-Taste oder vom unteren Rand nach oben wischen und halten).<br>2. Wische das Reisejournal weg – und auch Chrome, falls die App dort in einem Tab offen ist.<br>3. Öffne das Reisejournal wieder.</p></div></div>`;
+});
 (async () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   try { await seed(); } catch (e) { console.error(e); }
