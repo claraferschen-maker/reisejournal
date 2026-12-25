@@ -1,5 +1,5 @@
 // Service Worker: App startet auch offline; Kartenkacheln werden zwischengespeichert.
-const VERSION = 'rj-v18';
+const VERSION = 'rj-v19';
 const TILES = 'rj-tiles-v2'; // alte Kacheln (mit CARTO-Fehlerbild) werden verworfen
 const SHELL = ['./', 'index.html', 'style.css', 'review.css', 'manifest.webmanifest', 'js/app.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/map.js', 'js/weather.js', 'js/tips.js', 'vendor/leaflet.js', 'vendor/leaflet.css', 'vendor/images/layers.png', 'vendor/images/layers-2x.png', 'icons/icon.svg', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 const TILE_HOSTS = /(tile\.openstreetmap\.org|server\.arcgisonline\.com)$/;

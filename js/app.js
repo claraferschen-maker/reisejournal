@@ -211,6 +211,7 @@ const tripSection = (title, items, covers) => items.length ? `<section class="se
 async function renderHome(my) {
   const trips = await db.all('trips');
   const mems = await memories(trips).catch(() => []);
+  const orphans = await orphanTrips(trips).catch(() => []);
   const covers = {};
   for (const t of trips) if (t.coverId) { const p = await db.get('photos', t.coverId); if (p) covers[t.id] = p; }
   if (my !== renderId) return;
@@ -228,6 +229,7 @@ async function renderHome(my) {
   app.innerHTML = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>
   ${heroHtml}
   <main class="wrap">
+    ${orphans.map(o => `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Daten einer Reise gefunden</h3><p>Es gibt gespeicherte Inhalte, deren Reise fehlt: ${esc(o.summary)}${o.start ? ` aus der Zeit vom ${esc(U.fRange(o.start, o.end))}` : ''}${o.hotel ? `, Unterkunft „${esc(o.hotel)}“` : ''}.</p><button class="btn primary" data-act="rescueTrip" data-id="${esc(o.id)}">${ico('check')} Reise wiederherstellen</button></div></section>`).join('')}
     ${memoryHtml(mems)}
     ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
     ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
@@ -374,6 +376,45 @@ async function shareReview(opts) {
   $('#rvDl', sh.el).onclick = dl;
   const sb = $('#rvShare', sh.el);
   if (sb) sb.onclick = async () => { try { await navigator.share({ files: [file], title: `${d.t.title} – Reise-Rückblick` }); closeSheet(sh); } catch (e) { if (e.name !== 'AbortError') dl(); } };
+}
+
+// ---------- Rettung: Inhalte, deren Reise-Eintrag fehlt ----------
+const STORE_LABEL = { hotels: ['Unterkunft', 'Unterkünfte'], places: ['Ort', 'Orte'], entries: ['Tagebucheintrag', 'Tagebucheinträge'], photos: ['Foto', 'Fotos'], routes: ['Route', 'Routen'], people: ['Person', 'Personen'], expenses: ['Ausgabe', 'Ausgaben'], cars: ['Mietwagen', 'Mietwagen'] };
+async function orphanTrips(trips) {
+  const have = new Set(trips.map(t => t.id));
+  const found = new Map();
+  for (const s of STORES) {
+    if (s === 'trips') continue;
+    for (const r of await db.all(s)) {
+      if (!r.tripId || have.has(r.tripId)) continue;
+      if (!found.has(r.tripId)) found.set(r.tripId, { id: r.tripId, counts: {}, dates: [], ll: [], hotel: '' });
+      const f = found.get(r.tripId);
+      f.counts[s] = (f.counts[s] || 0) + 1;
+      for (const d of [r.date, r.checkIn, r.checkOut, r.takenAt && U.dateStr(new Date(r.takenAt))]) if (/^\d{4}-\d{2}-\d{2}$/.test(d || '')) f.dates.push(d);
+      if (r.lat != null && s !== 'photos') f.ll.push([r.lat, r.lng]);
+      if (s === 'hotels' && r.name) f.hotel = r.name;
+    }
+  }
+  return [...found.values()].map(f => {
+    f.dates.sort();
+    f.start = f.dates[0]; f.end = f.dates.at(-1);
+    f.summary = Object.entries(f.counts).map(([k, n]) => plural(n, ...STORE_LABEL[k])).join(', ');
+    return f;
+  });
+}
+async function rescueTrip(id) {
+  const o = (await orphanTrips(await db.all('trips'))).find(x => x.id === id);
+  if (!o) return;
+  const c = o.ll.length ? [o.ll.reduce((a, x) => a + x[0], 0) / o.ll.length, o.ll.reduce((a, x) => a + x[1], 0) / o.ll.length] : null;
+  await db.put('trips', { id, title: o.hotel ? `Reise (${o.hotel})` : 'Wiederhergestellte Reise', destination: '', start: o.start || U.today(), end: o.end || o.start || U.today(), startTime: '', countdown: false, center: c, currency: 'EUR', companions: '', notes: '', packing: [] });
+  persistOnce();
+  toast('Reise wiederhergestellt – gib ihr über den Stift wieder ihren Namen', 5000);
+  location.hash = `#/trip/${id}`;
+}
+async function storeCounts() {
+  const out = [];
+  for (const s of [...STORES, ...GLOBAL]) { try { out.push([s, (await db.all(s)).length]); } catch { out.push([s, '?']); } }
+  return out;
 }
 
 // ---------- „Heute vor einem Jahr“ ----------
@@ -1645,6 +1686,7 @@ async function openSettings() {
       : '<p>Wähle im Browser-Menü „App installieren“ oder „Zum Startbildschirm hinzufügen“.</p>'}
     <h3>Deine Daten</h3>
     <p>Reisen, Fotos und Routen werden nur auf diesem Gerät gespeichert, nicht in einer Cloud. Mach regelmäßig ein Backup, vor allem nach einer Reise, und bewahre es z. B. in iCloud Drive oder Google Drive auf. Mit dem Backup kannst du alles auch auf ein anderes Gerät übertragen.</p>
+    <p class="muted small">Gespeichert: ${(await storeCounts()).map(([k, n]) => `${k} ${n}`).join(' · ')} · rj.seeded ${(() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })()}</p>
     ${est ? `<p class="muted small">Belegt: ${fmtBytes(est.usage || 0)}${est.quota ? ` von ca. ${fmtBytes(est.quota)}` : ''}</p>` : ''}
     <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv – der Browser löscht deine Daten nicht von selbst.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
     <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>
@@ -1678,6 +1720,7 @@ const A = {
   async packTplDel({ id }) { const x = await db.get('templates', id); if (x && await ask(`Vorlage „${x.name}“ löschen?`)) { await db.del('templates', id); closeAll(); openPackTemplates(); } },
   packSave: savePackTemplate,
   tipSave: ({ id }) => saveTip(id),
+  rescueTrip: ({ id }) => rescueTrip(id),
   tipMore: (_, el) => el.classList.toggle('open'),
   tipsReload: () => { tipsState.err = ''; if (D) { D.t.tips = null; refresh(); } },
   tipJump: ({ k }) => { document.getElementById('tk-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },

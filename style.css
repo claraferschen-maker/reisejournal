@@ -499,3 +499,6 @@ details.voy p.li::before { content: '•'; position: absolute; left: 2px; color:
 .tips-src a { color: inherit; }
 .tip-wp { display: inline-block; margin-top: 2px; font-size: 13px; font-weight: 700; color: var(--sea); text-decoration: none; }
 .tips-facts > div:first-child { border-top: 0; padding-top: 0; }
+.rescue { border: 2px solid var(--accent); }
+.rescue h3 { display: flex; gap: 8px; align-items: center; color: var(--accent); margin: 0 0 6px; }
+.rescue p { margin: 0 0 12px; }
