@@ -1,6 +1,7 @@
 // Reisejournal – App-Logik
 import { db, STORES, GLOBAL } from './db.js';
 import * as W from './weather.js';
+import * as T from './tips.js';
 import * as U from './util.js';
 import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
 import { makeMap, pinIcon, photoIcon, meIcon, ROUTE_COLORS } from './map.js';
@@ -403,6 +404,111 @@ function memoryHtml(list) {
   }).join('')}</div></section>`;
 }
 
+// ---------- Tipps & Fotospots ----------
+const TIP_RADIUS = 40000;
+function tipsCenter(d) {
+  const h = d.hotels.find(x => x.lat != null);
+  return d.t.center || (h ? [h.lat, h.lng] : null);
+}
+const tipsState = { busy: null, step: '', err: '' };
+async function updateTips(d, force = false) {
+  const c = tipsCenter(d);
+  if (!c || tipsState.busy) return;
+  const old = d.t.tips;
+  const fresh = old && old.v === T.TIPS_VERSION && U.dist(old.center, c) < 2000 && Date.now() - old.at < 30 * 864e5;
+  if (fresh && !force) return;
+  if (!navigator.onLine) { tipsState.err = 'Keine Internetverbindung – die Tipps werden geladen, sobald du online bist.'; return; }
+  const id = d.t.id;
+  tipsState.busy = id; tipsState.err = '';
+  const step = txt => { tipsState.step = txt; const el = $('#tipsStep'); if (el) el.textContent = txt; };
+  try {
+    step('Land und Zeitzone …');
+    const info = await T.fetchPlaceInfo(c[0], c[1]);
+    step('Sehenswertes und Fotospots auf OpenStreetMap …');
+    let spots = await T.fetchSpots(c[0], c[1], TIP_RADIUS);
+    step(`${spots.length} Orte gefunden – Beschreibungen und Fotos von Wikipedia …`);
+    spots = await T.enrichWiki(spots).catch(() => spots);
+    step('Reiseführer-Infos von Wikivoyage …');
+    const voyage = await T.fetchVoyage([d.t.title, info.area, ...(d.t.destination || '').split(',')], c[0], c[1]).catch(() => null);
+    const t = await db.get('trips', id);
+    if (!t) return;
+    t.tips = { v: T.TIPS_VERSION, at: Date.now(), center: c, ...info, spots, voyage };
+    await db.raw('trips', t);
+    if (D?.t.id === id) D.t.tips = t.tips;
+  } catch (e) {
+    console.warn(e);
+    tipsState.err = 'Die Tipps konnten gerade nicht geladen werden (' + (e.message || 'Fehler') + '). Versuch es später nochmal.';
+  } finally {
+    tipsState.busy = null;
+    if (route.tab === 'tips' && D?.t.id === id && !sheets.length && !LB) refresh();
+  }
+}
+const isSaved = (d, s) => d.places.some(p => normName(p.name) === normName(s.name) || (p.lat != null && U.dist([p.lat, p.lng], [s.lat, s.lng]) < 80));
+function tipCard(d, s) {
+  const k = T.KINDS[s.kind], w = s.wiki, saved = isSaved(d, s);
+  const meta = [s.type, s.ele ? `${s.ele} m` : '', s.km != null ? `${U.num(s.km, s.km < 10 ? 1 : 0)} km entfernt` : ''].filter(Boolean).join(' · ');
+  return `<article class="tip" data-kind="${s.kind}">
+    ${w?.img ? `<img class="tip-img" src="${esc(w.img)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="tip-ico" style="--c:${k.color}">${ico(k.cat)}</span>`}
+    <div class="tip-in"><h3>${esc(s.name)}</h3><small>${esc(meta)}</small>
+      ${w?.text ? `<p data-act="tipMore">${esc(w.text)}${w.lang === 'en' ? ' <span class="muted">(englisch)</span>' : ''}</p><a class="tip-wp" href="${esc(w.url)}" target="_blank" rel="noopener">Mehr bei Wikipedia ›</a>` : ''}
+      <div class="btns">${saved ? `<span class="chip on-chip">${ico('check', 'sm')} Auf der Wunschliste</span>` : `<button class="btn sm sea" data-act="tipSave" data-id="${esc(s.id)}">${ico('heart', 'sm')} Merken</button>`}<a class="btn sm" href="${U.gmaps(s.lat, s.lng)}" target="_blank" rel="noopener">${ico('ext', 'sm')} Maps</a></div>
+    </div></article>`;
+}
+function tipsView(d) {
+  const t = d.t, c = tipsCenter(d), tp = t.tips;
+  const bar = `<div class="rv-actions"><a class="btn sm" href="#/trip/${esc(t.id)}">${ico('back', 'sm')} Zurück</a>${tp ? `<button class="btn sm" data-act="tipsReload">${ico('route', 'sm')} Neu laden</button>` : ''}</div>`;
+  if (!c) return { html: `${bar}<div class="wrap"><div class="empty">${ico('pin')}<h2>Wo geht’s hin?</h2><p>Leg in der Reise den Ort auf der Karte fest (Stift oben rechts → „Ort auf der Karte“) oder trag die Lage deiner Unterkunft ein. Dann sucht die App Tipps rund um diesen Ort.</p><button class="btn primary" data-act="editTrip">${ico('edit')} Reise bearbeiten</button></div></div>` };
+  if (!tp || tipsState.busy === t.id) {
+    if (!tipsState.busy && !tipsState.err) setTimeout(() => updateTips(d), 0);
+    return { html: `${bar}<div class="wrap"><div class="empty">${ico('search')}<h2>${tipsState.err ? 'Das hat nicht geklappt' : 'Tipps werden gesucht …'}</h2><p id="tipsStep">${esc(tipsState.err || tipsState.step || 'Einen Moment …')}</p>${tipsState.err ? `<button class="btn primary" data-act="tipsReload">Nochmal versuchen</button>` : ''}</div></div>` };
+  }
+  const days = tripDays(t);
+  const first = T.sunTimes(days[0], c[0], c[1]), last = T.sunTimes(days.at(-1), c[0], c[1]);
+  const clk = x => T.fClockTz(x, tp.tz);
+  const diff = T.tzDiff(tp.tz, t.start);
+  const cn = T.COUNTRIES[tp.cc];
+  const facts = [];
+  if (first) facts.push(['Sonne', `${clk(first.rise)} – ${clk(first.set)} Uhr${days.length > 1 && last && clk(last.set) !== clk(first.set) ? ` (am letzten Tag bis ${clk(last.set)})` : ''}`]);
+  if (first) facts.push(['Goldene Stunde', `morgens bis ca. ${clk(new Date(+first.rise + 36e5))}, abends ab ca. ${clk(new Date(+first.set - 36e5))} Uhr`]);
+  if (diff != null) facts.push(['Zeitverschiebung', diff === 0 ? 'keine' : `${diff > 0 ? '+' : '−'}${U.num(Math.abs(diff), diff % 1 ? 1 : 0)} Std. gegenüber der Uhrzeit zu Hause`]);
+  if (cn) facts.push(['Währung', cn.cur], ['Steckdose', cn.plug], ['Notruf', cn.sos], ['Straßenverkehr', cn.side === 'l' ? 'Linksverkehr!' : 'Rechtsverkehr'], ['Trinkgeld', cn.tip], ['Hallo · Danke', cn.words]);
+  const by = k => tp.spots.filter(s => s.kind === k);
+  const kinds = Object.keys(T.KINDS).filter(k => by(k).length);
+  const sec = (k, extra = '') => `<section class="sec" id="tk-${k}"><div class="sec-head"><h2>${esc(T.KINDS[k].label)}</h2><span class="muted small">${by(k).length}</span></div>${extra}<div class="tips">${by(k).map(s => tipCard(d, s)).join('')}</div></section>`;
+  const v = tp.voyage;
+  const html = `${bar}<div class="wrap tips-page">
+    <h1 class="tips-h">Tipps für ${esc(t.title)}</h1>
+    <p class="muted">${esc([tp.area, tp.country].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(', '))}${tp.area || tp.country ? ' · ' : ''}Umkreis ${TIP_RADIUS / 1000} km · Stand ${esc(U.fDate(U.dateStr(new Date(tp.at))))}</p>
+    ${v?.intro ? `<div class="card tips-intro"><p>${esc(v.intro.split(/(?<=[.!?])\s+/).slice(0, 4).join(' '))}</p><a href="${esc(v.url)}" target="_blank" rel="noopener">Mehr auf Wikivoyage ${ico('ext', 'sm')}</a></div>` : ''}
+    ${facts.length ? `<section class="sec"><div class="sec-head"><h2>Gut zu wissen</h2></div><dl class="card facts tips-facts">${facts.map(([a, b]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>${!cn && tp.country ? `<p class="hint">Für ${esc(tp.country)} habe ich keine Länder-Infos hinterlegt – schau bei Wikivoyage unter „Praktische Hinweise“.</p>` : ''}</section>` : ''}
+    ${tp.spots.length ? `<div class="filters tips-jump">${kinds.map(k => `<a class="chip" href="#tk-${k}" data-act="tipJump" data-k="${k}">${esc(T.KINDS[k].label)} · ${by(k).length}</a>`).join('')}</div><div id="tipsmap" class="tips-map"></div>` : '<p class="empty">In der Umgebung wurden auf OpenStreetMap keine passenden Orte gefunden.</p>'}
+    ${kinds.map(k => sec(k, k === 'photo' && first ? `<p class="hint tips-golden">📸 Am schönsten zur goldenen Stunde: abends ca. ${clk(new Date(+first.set - 36e5))}–${clk(first.set)} Uhr, morgens ab ${clk(first.rise)} Uhr.</p>` : '')).join('')}
+    ${v?.sections?.length ? `<section class="sec"><div class="sec-head"><h2>Aus dem Reiseführer</h2></div>${v.sections.map(x => `<details class="card voy"><summary>${esc(x.title)}</summary>${x.blocks.map(b => b.h ? `<h4>${esc(b.h)}</h4>` : b.li ? `<p class="li">${esc(b.li)}</p>` : `<p>${esc(b.p)}</p>`).join('')}</details>`).join('')}</section>` : ''}
+    <p class="hint tips-src">Orte © OpenStreetMap-Mitwirkende · Texte und Bilder: Wikipedia${v ? `, <a href="${esc(v.url)}" target="_blank" rel="noopener">Wikivoyage</a>` : ''} (CC BY-SA 4.0) · Sonnenzeiten berechnet, auf wenige Minuten genau</p>
+  </div>`;
+  return {
+    html,
+    after: () => {
+      const el = $('#tipsmap'); if (!el) return;
+      const m = makeMap(el, { center: c, zoom: 10, layers: false });
+      maps.push(m);
+      const g = L.featureGroup().addTo(m);
+      for (const s of tp.spots) L.marker([s.lat, s.lng], { icon: pinIcon(T.KINDS[s.kind].cat, { wish: !isSaved(d, s) }), title: s.name }).bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.type)}</span><br>${isSaved(d, s) ? '✓ Auf der Wunschliste' : `<button class="btn sm sea" data-act="tipSave" data-id="${esc(s.id)}">Merken</button>`}`).addTo(g);
+      for (const h of d.hotels) if (h.lat != null) L.marker([h.lat, h.lng], { icon: pinIcon(null, { hotel: true }), zIndexOffset: 500, title: h.name }).addTo(g);
+      if (g.getBounds().isValid()) m.fitBounds(g.getBounds(), { padding: [24, 24], maxZoom: 13, animate: false });
+    }
+  };
+}
+async function saveTip(id) {
+  const s = D?.t.tips?.spots.find(x => x.id === id);
+  if (!s) return;
+  if (isSaved(D, s)) { toast('Steht schon auf der Wunschliste'); return; }
+  await db.put('places', { id: U.uid(), tripId: D.t.id, name: s.name, cat: T.KINDS[s.kind].cat, status: 'wish', lat: s.lat, lng: s.lng, notes: s.wiki?.text || s.type, link: s.wiki?.url || s.web || '', comments: [], source: 'tips' });
+  persistOnce();
+  toast(`„${s.name}“ steht jetzt auf der Wunschliste`);
+  closeAll(); refresh();
+}
+
 // ---------- Gleichnamige Orte unterscheiden (z. B. zwei Eurospar) ----------
 const normName = n => (n || '').trim().toLowerCase();
 function placeSuffix(p, d = D) {
@@ -454,7 +560,7 @@ async function renderTrip(my) {
   D = d;
   fillAreas(d);
   updateWeather(d);
-  const tab = TABS.some(x => x[0] === route.tab) || route.tab === 'review' ? route.tab : 'overview';
+  const tab = TABS.some(x => x[0] === route.tab) || route.tab === 'review' || route.tab === 'tips' ? route.tab : 'overview';
   const view = VIEWS[tab](d);
   document.body.className = 'trip';
   app.innerHTML = `<header class="bar"><a class="icon-btn" href="#" aria-label="Alle Reisen">${ico('back')}</a><div class="bar-title"><b>${esc(d.t.title)}</b><small>${esc(U.fRange(d.t.start, d.t.end))}</small></div><button class="icon-btn" data-act="editTrip" aria-label="Reise bearbeiten">${ico('edit')}</button></header>
@@ -464,7 +570,7 @@ async function renderTrip(my) {
   view.after?.();
 }
 
-const VIEWS = { review: reviewView };
+const VIEWS = { review: reviewView, tips: d => tipsView(d) };
 const dayHead = (t, date) => {
   const within = date >= t.start && date <= t.end;
   const w = t.weather?.days?.[date];
@@ -481,6 +587,7 @@ VIEWS.overview = d => {
   const html = `<section class="hero trip-hero">${coverHtml(t, cover)}<div class="hero-in">${statusBlock(t, s, 'h1')}</div></section>
   <div class="wrap">
     <div class="stats">${stat(s.total, s.total === 1 ? 'Tag' : 'Tage')}${stat(d.places.filter(p => p.status !== 'wish').length, 'Orte')}${stat(d.photos.length, 'Fotos')}${stat(km ? U.fKm(km) : '–', 'Strecke')}${stat(tot.main ? U.money(tot.main.sum, tot.main.cur, 0) : '–', 'Ausgaben')}</div>
+    ${s.phase !== 'past' ? `<a class="rv-teaser tips" href="#/trip/${esc(t.id)}/tips"><span class="rv-spark">${ico('view')}</span><div><b>Tipps & Fotospots</b><span>Sehenswertes, schöne Fotospots, Strände, Natur und Reiseführer-Infos für ${esc(t.title)} – auf die Wunschliste mit einem Tipp.</span></div>${ico('back', 'fwd')}</a>` : ''}
     ${s.phase !== 'soon' ? `<a class="rv-teaser" href="#/trip/${esc(t.id)}/review"><span class="rv-spark">${ico('star')}</span><div><b>Reise-Rückblick</b><span>Karte, Lieblingsorte, Wetter und jeder Tag auf einer Seite – zum Anschauen, als PDF oder zum Teilen.</span></div>${ico('back', 'fwd')}</a>` : ''}
     ${weatherSection(d)}
     ${hotelSection(d)}
@@ -1569,6 +1676,10 @@ const A = {
   packUse: ({ id }) => usePackTemplate(id),
   async packTplDel({ id }) { const x = await db.get('templates', id); if (x && await ask(`Vorlage „${x.name}“ löschen?`)) { await db.del('templates', id); closeAll(); openPackTemplates(); } },
   packSave: savePackTemplate,
+  tipSave: ({ id }) => saveTip(id),
+  tipMore: (_, el) => el.classList.toggle('open'),
+  tipsReload: () => { tipsState.err = ''; if (D) { D.t.tips = null; refresh(); } },
+  tipJump: ({ k }) => { document.getElementById('tk-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
   shareTrip: shareOptions,
   printReview: () => { document.body.classList.add('printing'); setTimeout(() => { print(); document.body.classList.remove('printing'); }, 400); },
   async packReset() { for (const i of D.t.packing || []) i.done = false; await db.put('trips', D.t); refresh(); },
