@@ -203,6 +203,36 @@ export async function processPhoto(file) {
   return { blob: full.blob, thumb: thumb.blob, w: full.w, h: full.h, takenAt: exif.takenAt || file.lastModified || Date.now(), lat: exif.lat, lng: exif.lng };
 }
 
+// ---------- Doppelte Fotos ----------
+// Kleines Farbraster als Fingerabdruck: Kopien (auch von WhatsApp neu komprimierte) haben fast dasselbe Raster.
+const SIG = 24;
+export async function photoSig(blob) {
+  const img = await loadImg(blob);
+  // Erst auf das Vierfache verkleinern, dann blockweise mitteln: glatter, darum unempfindlich gegen Größe und Kompression
+  const B = SIG * 4, half = document.createElement('canvas'), c = document.createElement('canvas');
+  half.width = half.height = B * 2; c.width = c.height = B;
+  const h = half.getContext('2d'), x = c.getContext('2d', { willReadFrequently: true });
+  h.imageSmoothingQuality = x.imageSmoothingQuality = 'high';
+  h.drawImage(img, 0, 0, B * 2, B * 2); x.drawImage(half, 0, 0, B, B);
+  const d = x.getImageData(0, 0, B, B).data, px = new Float32Array(SIG * SIG * 4);
+  for (let i = 0; i < d.length; i++) { const n = i >> 2; px[((n / B >> 2) * SIG + (n % B >> 2)) * 4 + (i & 3)] += d[i] / 16; }
+  return { ratio: img.naturalWidth / img.naturalHeight, px };
+}
+export function samePhoto(a, b) {
+  if (Math.abs(a.ratio / b.ratio - 1) > 0.03) return false;
+  const n = SIG * SIG, limit = 5 * n * 3;
+  let diff = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+  for (let i = 0; i < n * 4; i += 4) {
+    diff += Math.abs(a.px[i] - b.px[i]) + Math.abs(a.px[i + 1] - b.px[i + 1]) + Math.abs(a.px[i + 2] - b.px[i + 2]);
+    if (diff > limit) return false;
+    const p = a.px[i] + a.px[i + 1] + a.px[i + 2], q = b.px[i] + b.px[i + 1] + b.px[i + 2];
+    sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q;
+  }
+  // Muster muss auch übereinstimmen, sonst gälten z. B. zwei verschiedene Himmelsfotos als gleich
+  const va = saa - sa * sa / n, vb = sbb - sb * sb / n;
+  return va < n || vb < n ? diff < n : (sab - sa * sb / n) / Math.sqrt(va * vb) > 0.985;
+}
+
 // ---------- GPX ----------
 export function parseGpx(text) {
   const doc = new DOMParser().parseFromString(text, 'application/xml');

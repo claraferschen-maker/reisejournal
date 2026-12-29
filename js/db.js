@@ -1,15 +1,21 @@
 // Lokale Datenbank (IndexedDB). Alles bleibt auf diesem Gerät.
-const NAME = 'reisejournal';
+import { DB_NAME as NAME } from './env.js';
 const VERSION = 2;
 export const STORES = ['trips', 'hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses', 'cars'];
 export const GLOBAL = ['templates']; // gehören zu keiner Reise (z. B. Packlisten-Vorlagen)
+
+// Wurde die Datenbank gerade (neu) angelegt? Dann hatte der Browser vorher keine – wichtig, um Datenverlust zu verstehen.
+export const dbInfo = { created: false, dataLoss: '' };
+const touched = () => dispatchEvent(new Event('rj-change'));
 
 let opening;
 function open() {
   opening ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(NAME, VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = e => {
       const d = req.result;
+      if (!e.oldVersion) dbInfo.created = true;
+      if (e.dataLoss && e.dataLoss !== 'none') dbInfo.dataLoss = `${e.dataLoss} ${e.dataLossMessage || ''}`.trim();
       for (const s of STORES) {
         if (d.objectStoreNames.contains(s)) continue;
         const os = d.createObjectStore(s, { keyPath: 'id' });
@@ -32,7 +38,7 @@ async function run(store, mode, fn) {
     let out;
     const req = fn(t.objectStore(store));
     if (req) req.onsuccess = () => { out = req.result; };
-    t.oncomplete = () => resolve(out);
+    t.oncomplete = () => { resolve(out); if (mode === 'readwrite') touched(); };
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error);
   });

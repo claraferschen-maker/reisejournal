@@ -50,3 +50,11 @@ python3 -m http.server 8080
 ```
 
 Dann http://localhost:8080 öffnen.
+
+## Automatische Sicherung
+
+Optional sichert die App jede Änderung in den eigenen Dropbox-App-Ordner (`js/backup.js`, Anmeldung per PKCE, ohne Geheimnis im Code). Jeder Stand ist eine neue Datei unter `stand/`, Fotos und Sprachnotizen liegen einmalig unter `medien/`. Die App löscht oder überschreibt dort nie etwas.
+
+## Testversion
+
+Neue Versionen laufen zuerst unter `/reisejournal-test/` (eigenes Repository). `js/env.js` erkennt den Pfad und trennt Datenbank, Einstellungen, Zwischenspeicher und Dropbox-Ordner von der Live-App. Erst nach Freigabe kommt der Stand nach `main`.

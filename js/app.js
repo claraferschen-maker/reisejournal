@@ -1,8 +1,10 @@
 // Reisejournal – App-Logik
-import { db, STORES, GLOBAL } from './db.js';
+import { db, STORES, GLOBAL, dbInfo } from './db.js';
 import * as W from './weather.js';
 import * as T from './tips.js';
 import * as I from './inspire.js';
+import * as B from './backup.js';
+import { ls, TEST, SHARED_CACHE } from './env.js';
 import * as U from './util.js';
 import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
 import { makeMap, pinIcon, photoIcon, meIcon, ROUTE_COLORS } from './map.js';
@@ -24,8 +26,8 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 31;
-const ui = { insp: (() => { try { return JSON.parse(localStorage.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
+const APP_VERSION = 32;
+const ui = { insp: (() => { try { return JSON.parse(ls.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
 const urls = new Map();
@@ -199,7 +201,7 @@ function parseHash() {
   if (h[0] === 'shared') return { view: 'home', tab: 'trips', shared: true };
   return { view: 'home', tab: ['memories', 'inspire'].includes(h[0]) ? h[0] : 'trips' };
 }
-addEventListener('hashchange', () => { closeAll(); route = parseHash(); scrollTo(0, 0); render().then(() => route.shared && takeShared()); });
+addEventListener('hashchange', () => { sel = null; closeAll(); route = parseHash(); scrollTo(0, 0); render().then(() => route.shared && takeShared()); });
 
 // Dateien, die über „Teilen → Reisejournal“ ankamen (der Service Worker legt sie im Cache ab)
 async function takeShared() {
@@ -207,7 +209,7 @@ async function takeShared() {
   route = parseHash();
   let files = [];
   try {
-    const c = await caches.open('rj-shared');
+    const c = await caches.open(SHARED_CACHE);
     for (const k of await c.keys()) {
       const r = await c.match(k);
       files.push(new File([await r.blob()], decodeURIComponent(r.headers.get('x-name') || 'datei'), { type: r.headers.get('content-type') || '' }));
@@ -291,7 +293,7 @@ async function renderHome(my) {
   const tabs = [['trips', '', 'cal', 'Reisen'], ['memories', 'memories', 'heart', 'Erinnerungen'], ['inspire', 'inspire', 'compass', 'Inspiration']];
   const nav = `<nav class="home-tabs">${tabs.map(([k, h, i, l]) => `<a href="#/${h}" class="${k === tab ? 'on' : ''}"${k === tab ? ' aria-current="page"' : ''}>${ico(i)}<span>${l}</span></a>`).join('')}</nav>`;
   const rescue = orphans.map(o => `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Daten einer Reise gefunden</h3><p>Es gibt gespeicherte Inhalte, deren Reise fehlt: ${esc(o.summary)}${o.start ? ` aus der Zeit vom ${esc(U.fRange(o.start, o.end))}` : ''}${o.hotel ? `, Unterkunft „${esc(o.hotel)}“` : ''}.</p><button class="btn primary" data-act="rescueTrip" data-id="${esc(o.id)}">${ico('check')} Reise wiederherstellen</button></div></section>`).join('');
-  const head = `<header class="bar"><h1 class="brand">Reisejournal</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>${nav}`;
+  const head = `<header class="bar"><h1 class="brand">Reisejournal${TEST ? ' <small class="test-tag">TEST</small>' : ''}</h1><button class="icon-btn" data-act="settings" aria-label="Einstellungen und Backup">${ico('settings')}</button></header>${nav}<div id="cloudBar" class="wrap cloud-bar">${cloudBar()}</div>`;
   const fab = `<button class="fab" data-act="newTrip">${ico('plus')}<span>Neue Reise</span></button>`;
 
   if (tab === 'memories') {
@@ -1132,8 +1134,8 @@ VIEWS.map = d => {
 function placePopup(p) {
   return `<b>${esc(pLabel(p))}</b><br><span class="muted">${esc((CATS[p.cat] || CATS.other).label)}${p.status === 'wish' ? ' · Wunschliste' : ''}</span>${p.rating ? '<br>' + stars(p.rating) : ''}<br><button class="btn sm sea" data-act="place" data-id="${esc(p.id)}">Details</button>`;
 }
-function mapViews() { try { return JSON.parse(localStorage.getItem('rj.mapview')) || {}; } catch { return {}; } }
-function saveMapView(id, v) { const all = mapViews(); all[id] = v; try { localStorage.setItem('rj.mapview', JSON.stringify(all)); } catch { /* voll */ } }
+function mapViews() { try { return JSON.parse(ls.getItem('rj.mapview')) || {}; } catch { return {}; } }
+function saveMapView(id, v) { const all = mapViews(); all[id] = v; try { ls.setItem('rj.mapview', JSON.stringify(all)); } catch { /* voll */ } }
 function buildTripMap(d) {
   const el = $('#tripmap');
   if (!el) return;
@@ -1224,6 +1226,87 @@ VIEWS.journal = d => {
 };
 
 // Fotos
+// ---------- Fotos auswählen, doppelte finden ----------
+let sel = null; // Set der ausgewählten Foto-IDs, null = keine Auswahl
+const sigs = new Map();
+const noDup = () => { try { return JSON.parse(ls.getItem('rj.nodup')) || []; } catch { return []; } };
+const pairKey = (a, b) => [a, b].sort().join('|');
+async function findDups(photos) {
+  const skip = new Set(noDup()), groups = [];
+  for (const p of photos) {
+    if (isVid(p)) continue;
+    if (!sigs.has(p.id)) sigs.set(p.id, await U.photoSig(p.thumb || p.blob).catch(() => null));
+    const s = sigs.get(p.id); if (!s) continue;
+    const g = groups.find(g => U.samePhoto(sigs.get(g[0].id), s) && !g.some(q => skip.has(pairKey(p.id, q.id))));
+    if (g) g.push(p); else groups.push([p]);
+  }
+  return groups.filter(g => g.length > 1);
+}
+// Bestes Exemplar zuerst: mit Ort/Tagebuch/Text verknüpft, dann mit Standort, dann größer
+const photoWorth = p => (p.id === D?.t.coverId ? 4 : 0) + (p.placeId ? 8 : 0) + (p.entryId ? 8 : 0) + (p.caption ? 4 : 0) + (p.comments?.length ? 4 : 0) + (p.lat != null ? 2 : 0) + Math.min(1, (p.blob?.size || 0) / 1e7);
+const dupClash = (a, b) => ['placeId', 'entryId', 'caption'].some(k => a[k] && b[k] && a[k] !== b[k]);
+async function deletePhotos(ids, into = new Map()) {
+  const t = D.t;
+  for (const id of ids) {
+    const p = await db.get('photos', id); if (!p) continue;
+    const keep = into.has(id) && await db.get('photos', into.get(id));
+    if (keep) { // Verknüpfungen, Text und Kommentare auf das behaltene Foto übertragen
+      let ch = false;
+      for (const k of ['placeId', 'entryId', 'caption']) if (p[k] && !keep[k]) { keep[k] = p[k]; ch = true; }
+      if (p.lat != null && keep.lat == null) { keep.lat = p.lat; keep.lng = p.lng; ch = true; }
+      if (p.comments?.length) { keep.comments = [...(keep.comments || []), ...p.comments]; ch = true; }
+      if (ch) await db.put('photos', keep);
+    }
+    if (t.coverId === id) { t.coverId = keep ? keep.id : null; await db.put('trips', t); }
+    await db.del('photos', id); dropUrls(id); sigs.delete(id);
+  }
+}
+async function dupBar() {
+  const el = $('#dupBar'); if (!el || !D) return;
+  const g = await findDups(D.photos);
+  if (!el.isConnected) return;
+  const n = g.reduce((a, x) => a + x.length - 1, 0);
+  el.innerHTML = n ? `<button class="cloud warn" data-act="dups"><i></i><span><b>${plural(n, 'doppeltes Foto', 'doppelte Fotos')} gefunden</b><small>Du entscheidest, was gelöscht wird.</small></span><em>Ansehen</em></button>` : '';
+}
+async function openDups() {
+  toast('Fotos werden verglichen …', 60000);
+  const groups = (await findDups(D.photos)).map(g => [...g].sort((a, b) => photoWorth(b) - photoWorth(a)));
+  toast(groups.length ? 'Vergleich fertig' : 'Keine doppelten Fotos gefunden', groups.length ? 500 : 3000);
+  if (!groups.length) return;
+  const pName = id => { const p = D.places.find(x => x.id === id); return p ? pLabel(p) : ''; };
+  const s = openSheet(`${head('Doppelte Fotos')}<div class="sheet-body"><p>Angekreuzte Fotos werden gelöscht. Tipp ein Foto an, um das zu ändern.</p>
+    ${groups.map((g, gi) => `<section class="dup" data-g="${gi}"><div class="grid photo-grid picking">${g.map((p, i) => `<button type="button" class="${i && !dupClash(g[0], p) ? 'sel' : ''}" data-pid="${esc(p.id)}" aria-pressed="${!!(i && !dupClash(g[0], p))}" aria-label="Foto zum Löschen markieren"><img src="${purl(p)}" alt=""><span class="tick">${ico('check')}</span></button>`).join('')}</div>
+      <p class="small muted">${g.map(p => esc([U.fStamp(p.takenAt), p.placeId && pName(p.placeId), p.entryId && 'im Tagebuch', p.id === D.t.coverId && 'Titelbild'].filter(Boolean).join(' · '))).join('<br>')}</p>
+      <button class="btn sm ghost" data-keep="${gi}">Alle behalten</button></section>`).join('')}</div>
+    <div class="sheet-foot"><button class="btn primary" id="dupDel"></button></div>`);
+  const btn = $('#dupDel', s.el);
+  const marked = () => $$('.dup .sel', s.el).map(b => b.dataset.pid);
+  const upd = () => { const n = marked().length; btn.disabled = !n; btn.textContent = n ? `${plural(n, 'Foto', 'Fotos')} löschen` : 'Nichts ausgewählt'; };
+  upd();
+  s.el.addEventListener('click', e => {
+    const b = e.target.closest('[data-pid]'), k = e.target.closest('[data-keep]');
+    if (b) { b.setAttribute('aria-pressed', b.classList.toggle('sel')); upd(); }
+    if (k) {
+      const g = groups[+k.dataset.keep], l = noDup();
+      for (const a of g) for (const c of g) if (a.id < c.id) l.push(pairKey(a.id, c.id));
+      try { ls.setItem('rj.nodup', JSON.stringify([...new Set(l)].slice(-2000))); } catch { /* voll */ }
+      k.closest('.dup').remove(); upd(); dupBar();
+      if (!$('.dup', s.el)) closeSheet(s);
+    }
+  });
+  btn.onclick = async () => {
+    const ids = new Set(marked()), into = new Map(); let gone = 0;
+    for (const g of groups) { const keep = g.find(p => !ids.has(p.id)); if (keep) g.forEach(p => { if (ids.has(p.id)) into.set(p.id, keep.id); }); else gone++; }
+    if (!await ask(`${plural(ids.size, 'Foto', 'Fotos')} endgültig löschen?${gone ? `\n\nAchtung: Bei ${plural(gone, 'Motiv', 'Motiven')} sind alle Exemplare ausgewählt, dann bleibt davon keins übrig.` : '\n\nVon jedem Motiv bleibt ein Foto.'}`)) return;
+    await deletePhotos(ids, into); closeSheet(s); await refresh(); toast(`${plural(ids.size, 'Foto', 'Fotos')} gelöscht`);
+  };
+}
+function selBar() {
+  const b = $('#selBar'); if (!b) return;
+  b.innerHTML = sel ? `<button class="btn sm ghost" data-act="selEnd">Abbrechen</button><b>${sel.size} ausgewählt</b><button class="btn sm primary" data-act="selDel"${sel.size ? '' : ' disabled'}>${ico('trash', 'sm')} Löschen</button>` : '';
+  b.hidden = !sel;
+}
+
 VIEWS.photos = d => {
   const groups = [];
   for (const p of d.photos) {
@@ -1231,10 +1314,11 @@ VIEWS.photos = d => {
     if (groups.at(-1)?.[0] !== k) groups.push([k, []]);
     groups.at(-1)[1].push(p);
   }
-  const html = groups.map(([date, ps]) => dayHead(d.t, date) + `<div class="grid photo-grid">${ps.map(p => `<button data-act="lb" data-scope="trip" data-id="${esc(p.id)}" aria-label="Foto öffnen"><img loading="lazy" src="${purl(p)}" alt="${esc(p.caption || '')}">${p.lat != null ? `<span class="geo">${ico('pin')}</span>` : ''}</button>`).join('')}</div>`).join('');
+  const html = groups.map(([date, ps]) => dayHead(d.t, date) + `<div class="grid photo-grid">${ps.map(p => `<button data-act="${sel ? 'selPick' : 'lb'}" data-scope="trip" data-id="${esc(p.id)}" class="${sel?.has(p.id) ? 'sel' : ''}" aria-label="${sel ? 'Foto auswählen' : 'Foto öffnen'}"${sel ? ` aria-pressed="${sel.has(p.id)}"` : ''}><img loading="lazy" src="${purl(p)}" alt="${esc(p.caption || '')}">${p.lat != null ? `<span class="geo">${ico('pin')}</span>` : ''}${sel ? `<span class="tick">${ico('check')}</span>` : ''}</button>`).join('')}</div>`).join('');
+  if (sel) setTimeout(selBar); else if (d.photos.length > 1) setTimeout(dupBar, 300);
   return {
-    html: `<div class="wrap">${html ? `<p class="muted small" style="margin:16px 0 0">${plural(d.photos.length, 'Foto', 'Fotos')} · ${d.photos.filter(p => p.lat != null).length} davon mit Standort auf der Karte</p>${html}` : `<div class="empty">${ico('image')}<h2>Eure Fotos</h2><p>Füge Fotos hinzu – sie werden nach Tagen sortiert. Fotos mit Standort erscheinen automatisch auf der Karte.</p><button class="btn primary" data-act="addPhotos">${ico('camera')} Fotos hinzufügen</button></div>`}</div>`,
-    fab: `<button class="fab" data-act="addPhotos">${ico('camera')}<span>Fotos</span></button>`
+    html: `<div class="wrap${sel ? ' picking' : ''}">${html ? `<div id="dupBar" class="dup-bar"></div>${sel ? '' : `<div class="btns photo-tools"><button class="btn sm" data-act="selStart">${ico('check', 'sm')} Auswählen</button><button class="btn sm" data-act="dups">Doppelte suchen</button></div>`}<div id="selBar" class="sel-bar"${sel ? '' : ' hidden'}></div><p class="muted small" style="margin:16px 0 0">${plural(d.photos.length, 'Foto', 'Fotos')} · ${d.photos.filter(p => p.lat != null).length} davon mit Standort auf der Karte</p>${html}` : `<div class="empty">${ico('image')}<h2>Eure Fotos</h2><p>Füge Fotos hinzu – sie werden nach Tagen sortiert. Fotos mit Standort erscheinen automatisch auf der Karte.</p><button class="btn primary" data-act="addPhotos">${ico('camera')} Fotos hinzufügen</button></div>`}</div>`,
+    fab: sel ? '' : `<button class="fab" data-act="addPhotos">${ico('camera')}<span>Fotos</span></button>`
   };
 };
 
@@ -1723,7 +1807,7 @@ document.addEventListener('visibilitychange', () => {
 });
 function beginRec(r) {
   Object.assign(rec, { active: true, route: r, dist: U.pathLength(r.points) });
-  try { localStorage.setItem('rj.rec', r.id); } catch { /* egal */ }
+  try { ls.setItem('rj.rec', r.id); } catch { /* egal */ }
   rec.warned = false;
   rec.watch = navigator.geolocation.watchPosition(onPos, e => {
     if (e.code === 1) { toast('GPS: ' + geoErr(e), 5000); A.stopRec(); }
@@ -1759,13 +1843,13 @@ function showRecBar() {
 }
 function updRecBar() { const i = $('#recInfo'); if (i && rec.active) i.textContent = `Aufzeichnung · ${U.fKm(rec.dist)} · ${U.fClock(Date.now() - rec.route.startedAt)}`; }
 async function resumeRec() {
-  let id; try { id = localStorage.getItem('rj.rec'); } catch { return; }
+  let id; try { id = ls.getItem('rj.rec'); } catch { return; }
   if (!id) return;
   const r = await db.get('routes', id);
-  if (!r?.active) { try { localStorage.removeItem('rj.rec'); } catch { /* egal */ } return; }
+  if (!r?.active) { try { ls.removeItem('rj.rec'); } catch { /* egal */ } return; }
   const s = openSheet(`${head('Aufzeichnung unterbrochen')}<div class="sheet-body"><p>Die Route „${esc(r.name)}“ wurde unterbrochen (bisher ${U.fKm(U.pathLength(r.points))}). Möchtest du weiter aufzeichnen?</p></div><div class="sheet-foot"><button class="btn" data-end>Beenden & speichern</button><button class="btn primary" data-go>Weiter aufzeichnen</button></div>`);
   s.el.querySelector('[data-go]').onclick = () => { closeSheet(s); beginRec(r); refresh(); };
-  s.el.querySelector('[data-end]').onclick = async () => { closeSheet(s); try { localStorage.removeItem('rj.rec'); } catch { /* egal */ } await finishRoute(r); refresh(); };
+  s.el.querySelector('[data-end]').onclick = async () => { closeSheet(s); try { ls.removeItem('rj.rec'); } catch { /* egal */ } await finishRoute(r); refresh(); };
 }
 
 
@@ -1981,6 +2065,104 @@ async function importReviewFile(file) {
   location.hash = `#/trip/${id}`;
 }
 
+// Die automatisch angelegte, unberührte Beispielreise nicht doppelt behalten
+async function dropSample(stores) {
+  const incoming = new Set((stores.trips || []).map(t => t.id));
+  if (!incoming.size) return;
+  for (const t of await db.all('trips')) {
+    if (!t.seed || incoming.has(t.id) || t.updatedAt !== t.createdAt) continue;
+    let used = false;
+    for (const s of STORES) if (s !== 'trips' && (await db.byTrip(s, t.id)).length) used = true;
+    if (!used) { logAdd({ t: 'delete', title: t.title, id: t.id }); await db.del('trips', t.id); }
+  }
+}
+
+// ---------- Automatische Sicherung (Dropbox) ----------
+let restoring = false;
+function cloudText() {
+  const s = B.status, at = B.info().at, last = at ? `Zuletzt vollständig gesichert: ${fLogTime(at)}.` : 'Noch nie vollständig gesichert.';
+  if (B.connected() && B.info().open && !restoring) return ['warn', 'Zurückholen wurde unterbrochen', 'Es fehlen noch Daten. Tipp hier, dann geht es weiter.'];
+  switch (s.state) {
+    case 'ok': return ['ok', 'Alles gesichert', `Stand ${fLogTime(at)} in deiner Dropbox.`];
+    case 'busy': return ['busy', s.total ? `Fotos werden gesichert: ${s.done} von ${s.total}` : 'Wird gesichert …', 'Lass die App kurz offen.'];
+    case 'wait': return ['busy', 'Neue Änderungen, Sicherung folgt gleich', last];
+    case 'offline': return ['warn', 'Noch nicht gesichert: kein Internet', `${last} Es geht von selbst weiter.`];
+    case 'empty': return ['warn', 'Auf dem Handy sind keine Daten', 'In Dropbox wurde nichts überschrieben.'];
+    case 'error': return ['warn', 'Sicherung klappt gerade nicht', `${s.msg} ${last}`];
+    default: return ['warn', 'Deine Reisen sind nicht gesichert', 'Sie liegen nur auf diesem Handy.'];
+  }
+}
+function cloudBar() {
+  const [c, a, b] = cloudText();
+  const act = !B.connected() ? 'cloudSetup' : B.info().open && !restoring ? 'cloudResume' : B.status.state === 'empty' ? 'cloudRestore' : c === 'warn' ? 'cloudRun' : 'settings';
+  const label = { cloudSetup: 'Einrichten', cloudRestore: 'Zurückholen', cloudResume: 'Weiter', cloudRun: 'Nochmal' }[act];
+  return `<button class="cloud ${c}" data-act="${act}"><i></i><span><b>${esc(a)}</b>${c === 'ok' ? '' : `<small>${esc(b)}</small>`}</span>${label ? `<em>${label}</em>` : ''}</button>`;
+}
+function cloudBox() {
+  const [c, a, b] = cloudText();
+  return `<div class="cloud ${c}"><i></i><span><b>${esc(a)}</b><small>${esc(b)}</small></span></div>
+    <div class="btns">${B.connected() ? `<button class="btn sea" data-act="cloudRun">Jetzt sichern</button><button class="btn" data-act="cloudRestore">Daten zurückholen</button><button class="btn ghost" data-act="cloudOff">Trennen</button>` : '<button class="btn sea" data-act="cloudSetup">Sicherung einrichten</button>'}</div>`;
+}
+B.listen(() => { const x = $('#cloudBar'); if (x) x.innerHTML = cloudBar(); const y = $('#cloudBox'); if (y) y.innerHTML = cloudBox(); });
+function cloudSetup() {
+  closeAll();
+  const key = B.info().key;
+  const s = openSheet(`${head('Sicherung einrichten')}<div class="sheet-body cloud-setup">
+    <p>Danach landet jede Änderung von selbst in deiner Dropbox. Das machst du nur einmal, am besten am Computer oder in Ruhe am Handy.</p>
+    <h3>1. Eigenen Dropbox-Zugang anlegen</h3>
+    <ol><li><a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener">Diese Dropbox-Seite öffnen</a> und anmelden.</li><li><b>Scoped access</b> wählen, dann <b>App folder</b>.</li><li>Einen Namen eintragen, den es noch nicht gibt, z. B. „Reisejournal“ mit ein paar Ziffern, und auf <b>Create app</b> tippen.</li><li>Im Reiter <b>Permissions</b> Haken setzen bei <b>files.content.write</b> und <b>files.content.read</b>, dann <b>Submit</b>.</li><li>Zurück im Reiter <b>Settings</b> den <b>App key</b> kopieren. Das „App secret“ brauchst du nicht, gib es niemandem.</li></ol>
+    <div class="fld"><label for="cKey">App key</label><input id="cKey" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(key)}" placeholder="z. B. ab12cd34ef56gh7"></div>
+    <h3>2. Verbinden</h3>
+    <p><a class="btn sea" id="cGo" target="_blank" rel="noopener" aria-disabled="true">Bei Dropbox erlauben</a></p>
+    <p class="muted small">Dropbox zeigt dir danach einen Code. Kopier ihn, komm hierher zurück und füg ihn ein.</p>
+    <div class="fld"><label for="cCode">Code von Dropbox</label><input id="cCode" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+    <p class="cloud-err" id="cErr" role="alert" hidden></p></div>
+    <div class="sheet-foot"><button class="btn primary" id="cOk">Verbinden</button></div>`);
+  const k = $('#cKey', s.el), go = $('#cGo', s.el), err = $('#cErr', s.el), ok = $('#cOk', s.el);
+  const fail = m => { err.textContent = m; err.hidden = !m; };
+  const upd = async () => { const v = k.value.trim(), good = /^[a-z0-9]{10,24}$/i.test(v); if (good) go.href = await B.authUrl(v); else go.removeAttribute('href'); go.setAttribute('aria-disabled', !good); };
+  k.addEventListener('input', upd); upd();
+  go.addEventListener('click', () => { if (!go.href) fail('Trag zuerst den App key ein.'); else fail(''); });
+  ok.onclick = async () => {
+    const code = $('#cCode', s.el).value.trim();
+    if (!go.href || !code) { fail(go.href ? 'Es fehlt noch der Code von Dropbox.' : 'Trag zuerst den App key ein.'); return; }
+    ok.disabled = true; fail('');
+    try {
+      await B.connect(code);
+      closeAll(); toast('Mit Dropbox verbunden'); await render();
+      const c = Object.fromEntries(await storeCounts());
+      const old = await B.snapshots().catch(() => []);
+      if (old.length && old[0].entries + old[0].photos + old[0].places > c.entries + c.photos + c.places) await cloudRestore(); else B.run(true);
+    } catch (e) { fail(e.message); ok.disabled = false; }
+  };
+}
+async function cloudRestore() {
+  closeAll();
+  toast('Sicherungen werden gesucht …', 60000);
+  let l;
+  try { l = await B.snapshots(); } catch (e) { toast(e instanceof TypeError ? 'Kein Internet' : e.message, 6000); return; }
+  toast(l.length ? 'Sicherungen gefunden' : 'In deiner Dropbox liegt noch keine Sicherung', l.length ? 600 : 5000);
+  if (!l.length) return;
+  // Neueste Stände, dazu immer der mit den meisten Einträgen und Fotos
+  const size = x => x.entries + x.photos + x.places;
+  const best = l.reduce((a, b) => size(b) > size(a) ? b : a);
+  const show = l.filter((x, i) => !i || size(x) !== size(l[i - 1]) || x.trips !== l[i - 1].trips).slice(0, 12);
+  if (show.includes(best)) show.splice(show.indexOf(best), 1);
+  show.unshift(best); // der vollständigste Stand steht oben
+  openSheet(`${head('Daten zurückholen')}<div class="sheet-body"><p>Welchen Stand möchtest du? Es wird nur ergänzt. Was auf dem Handy neuer ist, bleibt.</p><div class="snap">${show.map(x => `<button class="btn" data-act="cloudTake" data-name="${esc(x.name)}"><b>${esc(new Date(x.at).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</b><small>${esc([plural(x.trips, 'Reise', 'Reisen'), plural(x.entries, 'Eintrag', 'Einträge'), plural(x.places, 'Ort', 'Orte'), plural(x.photos, 'Foto', 'Fotos')].join(' · '))}${x === best ? ' · am vollständigsten' : ''}</small></button>`).join('')}</div></div>`);
+}
+async function cloudTake(name) {
+  closeAll(); restoring = true;
+  try {
+    toast('Daten werden zurückgeholt …', 600000);
+    const r = await B.restore(name, { before: dropSample, progress: (a, b) => toast(`Foto ${a} von ${b} wird zurückgeholt …`, 600000) });
+    restoring = false;
+    lossWarn = null; persistOnce(); await render();
+    if (r.lost) await ask(`Zurückgeholt, aber ${plural(r.lost, 'Foto, Video oder Sprachnotiz fehlt', 'Fotos, Videos oder Sprachnotizen fehlen')} in der Sicherung. Sie waren noch nicht fertig hochgeladen.`, 'OK', false, true);
+    toast(r.rows ? 'Deine Daten sind wieder da' : 'Es war schon alles auf dem Handy', 5000);
+  } catch (e) { restoring = false; await render(); toast(e instanceof TypeError ? 'Internet unterbrochen. Tipp oben auf „Weiter“, dann geht es weiter.' : e.message, 7000); }
+}
+
 async function importBackup(file) {
   if (/\.(html?|_)$/i.test(file.name) || file.type === 'text/html' || /^\s*</.test(await file.slice(0, 200).text())) return importReviewFile(file);
   try {
@@ -1992,14 +2174,7 @@ async function importBackup(file) {
     const n = (data.stores.trips || []).length;
     toast('Backup gelesen', 1000);
     if (!await ask(`Backup vom ${new Date(data.exportedAt).toLocaleDateString('de-DE')} mit ${plural(n, 'Reise', 'Reisen')} einspielen? Vorhandene Daten bleiben erhalten, gleiche Einträge werden aktualisiert.`, 'Einspielen', false)) return;
-    // Die automatisch angelegte, unberührte Beispielreise nicht doppelt behalten
-    const incoming = new Set((data.stores.trips || []).map(t => t.id));
-    for (const t of await db.all('trips')) {
-      if (!t.seed || incoming.has(t.id) || t.updatedAt !== t.createdAt) continue;
-      let used = false;
-      for (const s of STORES) if (s !== 'trips' && (await db.byTrip(s, t.id)).length) used = true;
-      if (!used) { logAdd({ t: 'delete', title: t.title, id: t.id }); await db.del('trips', t.id); }
-    }
+    await dropSample(data.stores);
     for (const s of [...STORES, ...GLOBAL]) for (const row of data.stores[s] || []) {
       if (s === 'photos') {
         const b = files[`photos/${row.id}.${row.video ? 'vid' : 'jpg'}`]; if (!b) continue;
@@ -2023,19 +2198,20 @@ async function openSettings() {
   const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const counts = Object.fromEntries(await storeCounts());
-  const seeded = (() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
+  const seeded = (() => { try { return ls.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
-    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? '✅ Speicher dauerhaft gesichert' : '⚠️ Speicher noch nicht dauerhaft gesichert'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
-    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
+    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? 'Speicher im Browser: dauerhaft' : '⚠️ Speicher im Browser: nicht dauerhaft'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
+    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}${x.newDb ? ', <b>Datenbank neu angelegt</b>' : ''}${x.dataLoss ? `, Browser meldet Datenverlust: ${esc(x.dataLoss)}` : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
+    <h3>Automatische Sicherung</h3><div id="cloudBox">${cloudBox()}</div>
     <h3>Als App installieren</h3>
     ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
       : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
       : installPrompt ? `<button class="btn primary" data-act="install">${ico('plus')} App installieren</button>`
       : '<p>Wähle im Browser-Menü „App installieren“ oder „Zum Startbildschirm hinzufügen“.</p>'}
     <h3>Deine Daten</h3>
-    <p>Reisen, Fotos und Routen werden nur auf diesem Gerät gespeichert, nicht in einer Cloud. Mach regelmäßig ein Backup, vor allem nach einer Reise, und bewahre es z. B. in iCloud Drive oder Google Drive auf. Mit dem Backup kannst du alles auch auf ein anderes Gerät übertragen.</p>
+    <p>Ohne die automatische Sicherung liegen Reisen, Fotos und Routen nur auf diesem Gerät. Zusätzlich kannst du hier jederzeit ein Backup als Datei erstellen.</p>
     ${est ? `<p class="muted small">Belegt: ${fmtBytes(est.usage || 0)}${est.quota ? ` von ca. ${fmtBytes(est.quota)}` : ''}</p>` : ''}
-    <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv – der Browser löscht deine Daten nicht von selbst.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
+    <p class="muted small">${persisted ? 'Dauerhafter Speicher ist aktiv. Eine Sicherung außerhalb des Handys ersetzt das nicht.' : 'Dauerhafter Speicher ist noch nicht bestätigt. Als installierte App ist er am sichersten.'}</p>
     <div class="btns"><button class="btn sea" data-act="exportBackup">${ico('share')} Backup erstellen</button><button class="btn" data-act="importBackup">${ico('upload')} Backup einspielen</button><button class="btn" data-act="importReview">${ico('heart')} Reise aus Rückblick-Datei</button>${persisted ? '' : '<button class="btn" data-act="persist">Speicher dauerhaft sichern</button>'}</div>
     <h3>GPS-Routen</h3>
     <p>Die Aufzeichnung läuft, solange das Reisejournal geöffnet ist; der Bildschirm bleibt dabei an. Wird das Handy gesperrt, pausiert sie – öffnest du die App wieder, geht es weiter. Für lange Touren eignet sich eine Tracking-App, deren GPX-Datei du hier importierst.</p>
@@ -2054,12 +2230,18 @@ function openQuickAdd() {
 const A = {
   closeSheet: () => closeSheet(),
   settings: openSettings,
+  cloudSetup: () => cloudSetup(),
+  cloudRestore: () => cloudRestore(),
+  cloudTake: ({ name }) => cloudTake(name),
+  cloudResume: () => cloudTake(B.info().open),
+  cloudRun: () => B.run(true),
+  cloudOff: async () => { if (await ask('Automatische Sicherung trennen? Die Sicherungen in deiner Dropbox bleiben, aber neue Änderungen werden nicht mehr gesichert.', 'Trennen')) { B.disconnect(); render(); } },
   newTrip: () => tripForm(),
   inspF: ({ k, v }) => {
     ui.insp[k] = ['kind', 'travel', 'len'].includes(k) ? v || null : v ? +v : null;
     for (const b of document.querySelectorAll(`[data-act=inspF][data-k=${k}]`)) b.classList.toggle('on', b.dataset.v === v);
     if (k === 'len') $('#inspAsk')?.classList.toggle('open', !v);
-    try { localStorage.setItem('rj.insp', JSON.stringify(ui.insp)); } catch { /* egal */ }
+    try { ls.setItem('rj.insp', JSON.stringify(ui.insp)); } catch { /* egal */ }
     renderInspList();
   },
   inspClimate: ({ id }) => inspClimate(id),
@@ -2150,6 +2332,20 @@ const A = {
     const list = scope === 'car' ? (D?.carPhotos || []).filter(p => p.carId === sid) : scope === 'place' ? all.filter(p => p.placeId === sid) : scope === 'entry' ? all.filter(p => p.entryId === sid) : all;
     openLightbox(list, id);
   },
+  dups: openDups,
+  selStart: async () => { sel = new Set(); await refresh(); selBar(); },
+  selEnd: async () => { sel = null; await refresh(); },
+  selPick: ({ id }) => {
+    if (!sel) return;
+    sel.has(id) ? sel.delete(id) : sel.add(id);
+    const b = document.querySelector(`[data-act=selPick][data-id="${CSS.escape(id)}"]`);
+    b?.classList.toggle('sel', sel.has(id)); b?.setAttribute('aria-pressed', sel.has(id)); selBar();
+  },
+  selDel: async () => {
+    const ids = [...(sel || [])]; if (!ids.length) return;
+    if (!await ask(`${plural(ids.length, 'Foto', 'Fotos')} endgültig löschen?`)) return;
+    await deletePhotos(ids); sel = null; await refresh(); toast(`${plural(ids.length, 'Foto', 'Fotos')} gelöscht`);
+  },
   lbClose: closeLightbox,
   lbEdit: () => { const p = lbPhoto(); if (p) photoForm(p); },
   lbComments: () => { const p = lbPhoto(); if (p) openComments('photos', p.id, () => reopenLb(p.id)); },
@@ -2185,7 +2381,7 @@ const A = {
     try { await rec.lock?.release(); } catch { /* egal */ }
     const r = rec.route;
     Object.assign(rec, { active: false, route: null, lock: null, onPoint: null });
-    try { localStorage.removeItem('rj.rec'); } catch { /* egal */ }
+    try { ls.removeItem('rj.rec'); } catch { /* egal */ }
     showRecBar();
     await finishRoute(r);
     refresh();
@@ -2305,8 +2501,8 @@ setInterval(() => {
 
 // ---------- Protokoll (nur auf diesem Gerät), damit sich verschwundene Daten nachvollziehen lassen ----------
 const LOG_KEY = 'rj.log';
-function logRead() { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } }
-function logAdd(e) { try { const l = logRead(); l.push({ at: Date.now(), v: APP_VERSION, ...e }); localStorage.setItem(LOG_KEY, JSON.stringify(l.slice(-60))); } catch { /* egal */ } }
+function logRead() { try { return JSON.parse(ls.getItem(LOG_KEY)) || []; } catch { return []; } }
+function logAdd(e) { try { const l = logRead(); l.push({ at: Date.now(), v: APP_VERSION, ...e }); ls.setItem(LOG_KEY, JSON.stringify(l.slice(-60))); } catch { /* egal */ } }
 let lossWarn = null;
 async function logStart() {
   const c = Object.fromEntries(await storeCounts());
@@ -2321,19 +2517,19 @@ async function logStart() {
     lossWarn = { prev, now: c, dels };
     logAdd({ t: 'loss', from: { trips: prev.trips, entries: prev.entries, photos: prev.photos }, to: { trips: c.trips, entries: c.entries, photos: c.photos }, byApp: dels.length });
   }
-  logAdd({ t: 'start', trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
+  logAdd({ t: 'start', newDb: dbInfo.created || undefined, dataLoss: dbInfo.dataLoss || undefined, trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
 }
 const fLogTime = ms => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function lossHtml() {
   if (!lossWarn) return '';
   const { prev, now, dels } = lossWarn;
   const lost = [['trips', 'Reise', 'Reisen'], ['entries', 'Tagebucheintrag', 'Tagebucheinträge'], ['photos', 'Foto', 'Fotos']].filter(([k]) => now[k] < prev[k]).map(([k, a, b]) => plural(prev[k] - now[k], a, b));
-  return `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Seit dem letzten Öffnen fehlt etwas</h3><p>Am ${esc(fLogTime(prev.at))} noch gespeichert: ${esc(plural(prev.trips, 'Reise', 'Reisen'))}${prev.titles?.length ? ` (${esc(prev.titles.join(', '))})` : ''}. Seitdem verschwunden: ${esc(lost.join(', '))}.</p><p class="small">${dels.length ? `In der App gelöscht wurde dazwischen: ${esc(dels.map(d => `„${d.title}“ am ${fLogTime(d.at)}`).join(', '))}.` : 'Über „Löschen“ in der App ist das nicht passiert. Mach bitte einen Screenshot vom Verlauf in den Einstellungen, damit sich die Ursache finden lässt.'}</p><button class="btn" data-act="lossOk">Verstanden</button></div></section>`;
+  return `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Seit dem letzten Öffnen fehlt etwas</h3><p>Am ${esc(fLogTime(prev.at))} noch gespeichert: ${esc(plural(prev.trips, 'Reise', 'Reisen'))}${prev.titles?.length ? ` (${esc(prev.titles.join(', '))})` : ''}. Seitdem verschwunden: ${esc(lost.join(', '))}.</p><p class="small">${dels.length ? `In der App gelöscht wurde dazwischen: ${esc(dels.map(d => `„${d.title}“ am ${fLogTime(d.at)}`).join(', '))}.` : 'Über „Löschen“ in der App ist das nicht passiert. Mach bitte einen Screenshot vom Verlauf in den Einstellungen, damit sich die Ursache finden lässt.'}</p>${B.connected() ? '<button class="btn primary" data-act="cloudRestore">Aus der Sicherung zurückholen</button> ' : ''}<button class="btn" data-act="lossOk">Verstanden</button></div></section>`;
 }
 
 // Beim ersten Start die Fuerteventura-Reise anlegen
 async function seed() {
-  try { if (localStorage.getItem('rj.seeded')) return; localStorage.setItem('rj.seeded', '1'); } catch { return; }
+  try { if (ls.getItem('rj.seeded')) return; ls.setItem('rj.seeded', '1'); } catch { return; }
   if ((await db.all('trips')).length) return;
   await db.put('trips', { id: U.uid(), title: 'Fuerteventura', destination: 'Kanarische Inseln, Spanien', start: '2026-12-13', end: '2026-12-20', startTime: '', countdown: true, center: [28.36, -14.02], currency: 'EUR', companions: '', notes: '', packing: [], seed: true });
 }
@@ -2345,6 +2541,7 @@ addEventListener('rj-db-blocked', () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   try { await seed(); } catch (e) { console.error(e); }
   try { await logStart(); } catch (e) { console.error(e); }
+  B.start();
   await render();
   if (route.shared) takeShared();
   resumeRec().catch(() => {});

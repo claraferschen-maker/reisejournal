@@ -1,3 +1,4 @@
+import { ls } from './env.js';
 // Inspiration für neue Reisen: kuratierte Ziele (Anreise ab Deutschland), Filter und Klima vom Vorjahr.
 // fly = alter Richtwert (nicht mehr angezeigt; Flugzeiten werden ab Hamburg berechnet), car = gut mit Auto/Bahn erreichbar.
 // best = beste Reisemonate (1–12), budget 1–3 (€ bis €€€), wiki = deutscher Wikipedia-Artikel (für das Foto).
@@ -155,19 +156,19 @@ export async function lastYearClimate(d, month) {
   const pad = n => String(n).padStart(2, '0');
   const a = `${y}-${pad(month)}-01`, b = `${y}-${pad(month)}-${pad(new Date(y, month, 0).getDate())}`;
   const key = `rj.clim:${d.id}:${a}`;
-  try { const c = JSON.parse(localStorage.getItem(key)); if (c) return c; } catch { /* egal */ }
+  try { const c = JSON.parse(ls.getItem(key)); if (c) return c; } catch { /* egal */ }
   const r = await fetch(`https://archive-api.open-meteo.com/v1/archive?latitude=${d.ll[0]}&longitude=${d.ll[1]}&start_date=${a}&end_date=${b}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,sunshine_duration&timezone=auto`);
   if (!r.ok) throw new Error('Klima nicht erreichbar');
   const x = (await r.json()).daily || {};
   const avg = arr => { const v = (arr || []).filter(n => n != null); return v.length ? v.reduce((s, n) => s + n, 0) / v.length : null; };
   const out = { y, max: avg(x.temperature_2m_max), min: avg(x.temperature_2m_min), rainDays: (x.precipitation_sum || []).filter(n => n >= 1).length, sun: avg(x.sunshine_duration) != null ? avg(x.sunshine_duration) / 3600 : null };
-  try { localStorage.setItem(key, JSON.stringify(out)); } catch { /* voll */ }
+  try { ls.setItem(key, JSON.stringify(out)); } catch { /* voll */ }
   return out;
 }
 
 // Fotos aus Wikipedia (ein Aufruf für alle Ziele, 30 Tage zwischengespeichert)
 export async function destImages() {
-  try { const c = JSON.parse(localStorage.getItem('rj.dimg')); if (c && Date.now() - c.at < 30 * 864e5) return c.map; } catch { /* egal */ }
+  try { const c = JSON.parse(ls.getItem('rj.dimg')); if (c && Date.now() - c.at < 30 * 864e5) return c.map; } catch { /* egal */ }
   const map = {};
   const titles = [...new Set(DESTS.map(d => d.wiki))];
   for (let i = 0; i < titles.length; i += 50) {
@@ -182,6 +183,6 @@ export async function destImages() {
       for (const n of names) map[n] = p.thumbnail.source;
     }
   }
-  try { localStorage.setItem('rj.dimg', JSON.stringify({ at: Date.now(), map })); } catch { /* voll */ }
+  try { ls.setItem('rj.dimg', JSON.stringify({ at: Date.now(), map })); } catch { /* voll */ }
   return map;
 }
