@@ -1,6 +1,7 @@
 // Strich-Icons (24×24), eigene Zeichnungen
 const P = {
   plus: 'M12 5v14M5 12h14',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   compass: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM15.5 8.5l-2 5-5 2 2-5z',
   back: 'M15 5l-7 7 7 7',
   edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',

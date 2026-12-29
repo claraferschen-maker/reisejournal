@@ -1,5 +1,5 @@
 // Inspiration für neue Reisen: kuratierte Ziele (Anreise ab Deutschland), Filter und Klima vom Vorjahr.
-// fly = ungefähre Flugzeit ab Frankfurt in Stunden (Direktflug, sonst mit Umstieg), car = gut mit Auto/Bahn erreichbar.
+// fly = alter Richtwert (nicht mehr angezeigt; Flugzeiten werden ab Hamburg berechnet), car = gut mit Auto/Bahn erreichbar.
 // best = beste Reisemonate (1–12), budget 1–3 (€ bis €€€), wiki = deutscher Wikipedia-Artikel (für das Foto).
 const D = (id, name, country, ll, tags, best, fly, budget, pitch, hi, wiki, car = false) => ({ id, name, country, ll, tags, best, fly, budget, pitch, hi, wiki: wiki || name, car });
 const ALL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
@@ -70,6 +70,44 @@ export const DESTS = [
   D('provence', 'Provence', 'Frankreich', [43.93, 5.05], ['roadtrip', 'food', 'nature', 'culture'], [5, 6, 7, 9], 1.5, 2, 'Lavendelfelder, Wochenmärkte und Dörfer auf Hügeln – Frankreich mit allen Sinnen.', ['Lavendel um Valensole (Juli)', 'Gorges du Verdon', 'Gordes und Roussillon'], 'Provence', true)
 ];
 
+// Zielflughafen (wo er deutlich vom Mittelpunkt der Region abweicht)
+const APT = {
+  teneriffa: [28.044, -16.572], grancanaria: [27.932, -15.387], lanzarote: [28.946, -13.605], lapalma: [28.626, -17.756],
+  madeira: [32.697, -16.774], azoren: [37.741, -25.698], mallorca: [39.552, 2.739], menorca: [39.863, 4.219],
+  sardinien: [40.899, 9.518], sizilien: [37.467, 15.066], korsika: [41.924, 8.803], kreta: [35.339, 25.18],
+  rhodos: [36.405, 28.086], zypern: [34.875, 33.625], malta: [35.857, 14.477], algarve: [37.014, -7.966],
+  dalmatien: [43.539, 16.298], kotor: [42.405, 18.723], albanien: [39.602, 19.912], antalya: [36.898, 30.8],
+  kapverden: [16.741, -22.949], marrakesch: [31.607, -8.036], hurghada: [27.178, 33.799], dubai: [25.253, 55.364],
+  malediven: [4.192, 73.529], krabi: [8.099, 98.986], bali: [-8.748, 115.167], mauritius: [-20.43, 57.683],
+  puntacana: [18.567, -68.364], yucatan: [21.037, -86.877], newyork: [40.641, -73.778], island: [63.985, -22.605],
+  lofoten: [68.491, 16.678], tromsoe: [69.683, 18.919], lappland: [66.565, 25.83], highlands: [57.542, -4.048],
+  irland: [52.702, -8.925], dolomiten: [45.505, 12.352], slowenien: [46.224, 14.458], cinqueterre: [43.684, 10.393],
+  provence: [43.437, 5.215], florenz: [43.81, 11.205], neapel: [40.886, 14.291], santorini: [36.399, 25.479], naxos: [37.081, 25.368]
+};
+export const HOME = { name: 'Hamburg', ll: [53.63, 9.988] };
+function gc(a, b) {
+  const r = x => x * Math.PI / 180, R = 6371;
+  const dLa = r(b[0] - a[0]), dLo = r(b[1] - a[1]);
+  const h = Math.sin(dLa / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLo / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Reine Flugzeit: Strecke mit ca. 800 km/h plus ca. 30 Min. für Start, Steigflug und Landung
+export const flightH = d => gc(HOME.ll, APT[d.id] || d.ll) / 800 + 0.5;
+// Autofahrt: Straße etwa 25 % länger als die Luftlinie, im Schnitt ca. 90 km/h ohne Pausen
+export const driveH = d => gc(HOME.ll, d.ll) * 1.25 / 90;
+export const fHours = h => { const q = Math.max(1, Math.round(h * 4)); const H = Math.floor(q / 4), M = (q % 4) * 15; return H ? `${H} Std.${M ? ` ${M} Min.` : ''}` : `${M} Min.`; };
+
+// Ideale Reisedauer in Tagen: wie weit weg (Anreise lohnt sich) und was es dort gibt
+export function idealDays(d) {
+  const fh = d.car && driveH(d) <= 8 ? 1 : flightH(d);
+  const big = ['beach', 'roadtrip', 'nature', 'hike', 'island', 'wintersun'].some(t => d.tags.includes(t));
+  const min = Math.max(big ? 4 : 2, fh <= 2.75 ? 2 : fh <= 4 ? 4 : fh <= 6.5 ? 5 : fh <= 9 ? 8 : 10);
+  const max = !big ? (fh > 6.5 ? 10 : 6) : d.tags.includes('roadtrip') || d.tags.includes('hike') || fh > 6.5 ? 21 : 14;
+  return [min, Math.max(min, max)];
+}
+export const LENS = [['weekend', 'Wochenende', 3, '2–4 Tage'], ['week', '1 Woche', 7, '5–9 Tage'], ['two', '2 Wochen', 14, '10–16 Tage'], ['long', 'Länger', 21, '3 Wochen und mehr']];
+export const daysText = d => { const [a, b] = idealDays(d); return b >= 21 ? `ideal ab ${a} Tagen` : `ideal ${a}–${b} Tage`; };
+
 export const KINDS = [['beach', 'Strand & Meer'], ['city', 'Städte'], ['nature', 'Natur & Wandern'], ['culture', 'Kultur'], ['wintersun', 'Wintersonne'], ['roadtrip', 'Roadtrip'], ['winter', 'Schnee & Polarlicht'], ['food', 'Gutes Essen']];
 export const TRAVEL = [['nofly', 'Ohne Flug'], ['short', 'Bis 3 Std. Flug'], ['mid', '3–6 Std. Flug'], ['far', 'Fernreise']];
 export const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
@@ -78,10 +116,12 @@ export const MONTHS_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni'
 export function matches(d, f) {
   if (f.month && !d.best.includes(f.month)) return false;
   if (f.kind && !(d.tags.includes(f.kind) || (f.kind === 'nature' && d.tags.includes('hike')))) return false;
+  const fh = flightH(d);
   if (f.travel === 'nofly' && !d.car) return false;
-  if (f.travel === 'short' && !(d.fly > 0 && d.fly <= 3)) return false;
-  if (f.travel === 'mid' && !(d.fly > 3 && d.fly <= 6.5)) return false;
-  if (f.travel === 'far' && !(d.fly > 6.5)) return false;
+  if (f.travel === 'short' && !(fh <= 3)) return false;
+  if (f.travel === 'mid' && !(fh > 3 && fh <= 6.5)) return false;
+  if (f.travel === 'far' && !(fh > 6.5)) return false;
+  if (f.len) { const n = (LENS.find(l => l[0] === f.len) || [])[2]; const [a, b] = idealDays(d); if (n && (n < a || n > b)) return false; }
   if (f.budget && d.budget > f.budget) return false;
   return true;
 }
@@ -97,7 +137,13 @@ export function bestText(best) {
   }
   return runs.map(([a, b]) => a === b ? MONTHS[a - 1] : `${MONTHS[a - 1]}–${MONTHS[b - 1]}`).join(', ');
 }
-export const travelText = d => d.fly === 0 ? 'mit Auto oder Bahn' : `ca. ${String(d.fly).replace('.', ',')} Std. Flug${d.car ? ' · auch mit Bahn/Auto' : ''}`;
+export function travelText(d) {
+  const fh = flightH(d), dh = driveH(d);
+  const fly = `ab ${HOME.name} ca. ${fHours(fh)} Flug${fh > 7.5 ? ' (meist mit Umstieg, dann länger)' : ''}`;
+  if (d.car && dh <= 9) return `ab ${HOME.name} ca. ${fHours(dh)} mit dem Auto · oder ${fHours(fh)} Flug`;
+  if (d.car) return `${fly} · mit dem Auto ca. ${fHours(dh)}`;
+  return fly;
+}
 export const budgetText = n => '€'.repeat(n);
 
 // Wie war das Wetter dort im gewählten Monat zuletzt? (Open-Meteo-Archiv, ein Jahr, ehrlich beschriftet)

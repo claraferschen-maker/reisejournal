@@ -24,8 +24,8 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 28;
-const ui = { insp: {}, placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
+const APP_VERSION = 29;
+const ui = { insp: (() => { try { return JSON.parse(localStorage.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
 const urls = new Map();
@@ -310,12 +310,13 @@ async function renderHome(my) {
   if (tab === 'inspire') {
     app.innerHTML = `${head}<main class="wrap insp">
       <section class="sec"><h2 class="insp-title">Wohin als Nächstes?</h2><p class="muted">Ideen für eure nächste Reise – filtere nach Reisezeit, Art und Anreise.</p></section>
+      <div class="insp-ask${ui.insp.len ? '' : ' open'}" id="inspAsk"><h3>Wie lange soll die Reise werden?</h3><div class="filters">${[['', 'Noch offen', ''], ...I.LENS].map(([v, l, , sub]) => `<button class="chip${(ui.insp.len || '') === v ? ' on' : ''}" data-act="inspF" data-k="len" data-v="${v}">${l}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Wann?</label><div class="filters">${[['', 'Egal'], ...I.MONTHS_LONG.map((m, i) => [String(i + 1), m])].map(([v, l]) => `<button class="chip${String(ui.insp.month || '') === v ? ' on' : ''}" data-act="inspF" data-k="month" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Was?</label><div class="filters">${[['', 'Alles'], ...I.KINDS].map(([v, l]) => `<button class="chip${(ui.insp.kind || '') === v ? ' on' : ''}" data-act="inspF" data-k="kind" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Anreise</label><div class="filters">${[['', 'Egal'], ...I.TRAVEL].map(([v, l]) => `<button class="chip${(ui.insp.travel || '') === v ? ' on' : ''}" data-act="inspF" data-k="travel" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Budget</label><div class="filters">${[['', 'Egal'], ['1', '€ günstig'], ['2', 'bis €€'], ['3', 'auch €€€']].map(([v, l]) => `<button class="chip${String(ui.insp.budget || '') === v ? ' on' : ''}" data-act="inspF" data-k="budget" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div id="inspList"></div>
-      <p class="muted small">Flugzeiten ungefähr ab Frankfurt. Fotos: Wikipedia. Wetter vom Vorjahr: Open-Meteo.</p>
+      <p class="muted small">Flugzeiten ab Hamburg aus der Entfernung berechnet (reine Flugzeit, Direktflug angenommen) – echte Verbindungen können länger dauern. Autofahrten ohne Pausen. Fotos: Wikipedia. Wetter vom Vorjahr: Open-Meteo.</p>
     </main>${fab}`;
     renderInspList();
     return;
@@ -360,12 +361,14 @@ function renderInspList() {
   const f = ui.insp;
   const list = I.DESTS.filter(d => I.matches(d, f));
   const mon = f.month ? I.MONTHS_LONG[f.month - 1] : '';
-  box.innerHTML = `<p class="insp-n">${plural(list.length, 'Reiseziel', 'Reiseziele')}${mon ? ` mit guter Reisezeit im ${mon}` : ''}</p>` + (list.length ? `<div class="insp-grid">${list.map(d => `<article class="insp-card">
+  const len = I.LENS.find(l => l[0] === f.len);
+  list.sort((a, b) => I.flightH(a) - I.flightH(b));
+  box.innerHTML = `<p class="insp-n">${plural(list.length, 'Reiseziel', 'Reiseziele')}${len ? ` für ${len[0] === 'long' ? 'eine längere Reise' : len[0] === 'weekend' ? 'ein Wochenende' : len[1]}` : ''}${mon ? ` mit guter Reisezeit im ${mon}` : ''}</p>` + (list.length ? `<div class="insp-grid">${list.map(d => `<article class="insp-card">
     <div class="insp-img" data-wiki="${esc(d.wiki)}">${destImg?.[d.wiki] ? `<img loading="lazy" src="${esc(destImg[d.wiki])}" alt="">` : poster(d.id)}<span class="insp-tag">${esc(I.budgetText(d.budget))}</span></div>
     <div class="insp-body"><h3>${esc(d.name)}</h3><p class="muted small">${esc(d.country)}</p>
     <p>${esc(d.pitch)}</p>
     <ul class="insp-hi">${d.hi.map(h => `<li>${esc(h)}</li>`).join('')}</ul>
-    <p class="insp-meta">${ico('cal', 'sm')} Beste Zeit: ${esc(I.bestText(d.best))}<br>${ico('route', 'sm')} ${esc(I.travelText(d))}</p>
+    <p class="insp-meta">${ico('cal', 'sm')} Beste Zeit: ${esc(I.bestText(d.best))}<br>${ico('route', 'sm')} ${esc(I.travelText(d))}<br>${ico('clock', 'sm')} ${esc(I.daysText(d))}</p>
     <div class="insp-wx" id="wx-${d.id}">${f.month ? `<button class="btn sm ghost" data-act="inspClimate" data-id="${d.id}">☀️ Wie war das Wetter im ${mon}?</button>` : ''}</div>
     <div class="row-btns"><button class="btn sm primary" data-act="inspPlan" data-id="${d.id}">${ico('plus')} Als Reise planen</button><a class="btn sm ghost" href="https://de.wikivoyage.org/wiki/${encodeURIComponent(d.wiki)}" target="_blank" rel="noopener">${ico('ext')} Reiseführer</a></div></div></article>`).join('')}</div>`
     : `<div class="empty"><p>Dazu passt nichts aus der Liste. Lockere einen Filter, z. B. die Anreise oder das Budget.</p></div>`);
@@ -384,7 +387,8 @@ async function inspClimate(id, btn) {
 function inspPlan(id) {
   const d = I.DESTS.find(x => x.id === id);
   if (!d) return;
-  tripForm(null, { title: d.name, destination: d.country, loc: { lat: d.ll[0], lng: d.ll[1] }, notes: `Ideen:\n${d.hi.map(h => '• ' + h).join('\n')}` });
+  const len = I.LENS.find(l => l[0] === ui.insp.len);
+  tripForm(null, { title: d.name, destination: d.country, loc: { lat: d.ll[0], lng: d.ll[1] }, notes: `${len ? `Geplante Dauer: ${len[1]} (${len[3]})\n` : ''}Anreise: ${I.travelText(d)}\n\nIdeen:\n${d.hi.map(h => '• ' + h).join('\n')}` });
 }
 
 // ---------- Reise-Rückblick (in der App, als PDF und als Datei zum Teilen) ----------
@@ -1974,7 +1978,13 @@ const A = {
   closeSheet: () => closeSheet(),
   settings: openSettings,
   newTrip: () => tripForm(),
-  inspF: ({ k, v }) => { ui.insp[k] = k === 'kind' || k === 'travel' ? v || null : v ? +v : null; for (const b of document.querySelectorAll(`[data-act=inspF][data-k=${k}]`)) b.classList.toggle('on', b.dataset.v === v); renderInspList(); },
+  inspF: ({ k, v }) => {
+    ui.insp[k] = ['kind', 'travel', 'len'].includes(k) ? v || null : v ? +v : null;
+    for (const b of document.querySelectorAll(`[data-act=inspF][data-k=${k}]`)) b.classList.toggle('on', b.dataset.v === v);
+    if (k === 'len') $('#inspAsk')?.classList.toggle('open', !v);
+    try { localStorage.setItem('rj.insp', JSON.stringify(ui.insp)); } catch { /* egal */ }
+    renderInspList();
+  },
   inspClimate: ({ id }) => inspClimate(id),
   inspPlan: ({ id }) => inspPlan(id),
   editTrip: () => tripForm(D.t),

@@ -554,3 +554,13 @@ details.voy p.li::before { content: '•'; position: absolute; left: 2px; color:
 .thumbs .t.vid::after { content: '▶'; position: absolute; left: 6px; bottom: 4px; color: #fff; font-size: 14px; text-shadow: 0 1px 3px #000; pointer-events: none; }
 .lb-slide .img video { max-width: 100%; max-height: 100%; background: #000; border-radius: 6px; }
 .vid-err { color: #fff; text-align: center; padding: 20px; } .vid-err p { margin: 0 0 12px; }
+/* Inspiration: Frage nach der Dauer */
+.insp-ask { border-radius: 20px; padding: 2px 0 4px; }
+.insp-ask h3 { font-size: 15px; color: var(--muted); margin: 6px 2px 0; }
+.insp-ask.open { background: var(--card); padding: 14px 14px 10px; margin: 6px 0 10px; box-shadow: 0 6px 20px rgba(6, 60, 70, .12); border: 2px solid var(--sea2); }
+.insp-ask.open h3 { font-size: 20px; color: var(--ink); margin: 0 0 4px; }
+.insp-ask .chip { flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.15; }
+.insp-ask .chip small { font-size: 11px; font-weight: 600; opacity: .8; }
+.insp-ask.open .filters { flex-wrap: wrap; overflow: visible; }
+.insp-ask.open .chip { min-width: calc(50% - 4px); flex: 1 1 calc(50% - 4px); padding: 8px 12px; }
+.insp-ask.open .chip[data-v=""] { display: none; }
