@@ -577,3 +577,4 @@ details.voy p.li::before { content: '•'; position: absolute; left: 2px; color:
 .idea-notes { white-space: pre-line; }
 .idea-body .row-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .idea-heart.on { color: var(--accent); border-color: var(--accent); }
+.logbox { margin: 4px 0 10px; font-size: 13px; } .logbox summary { font-weight: 700; color: var(--sea); cursor: pointer; } .logbox ol { padding-left: 18px; margin: 6px 0; max-height: 260px; overflow: auto; } .logbox .warn { color: var(--accent); font-weight: 700; }

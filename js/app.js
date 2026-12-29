@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 const ui = { insp: (() => { try { return JSON.parse(localStorage.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -330,10 +330,12 @@ async function renderHome(my) {
   app.innerHTML = `${head}
   ${heroHtml}
   <main class="wrap">
+    ${lossHtml()}
     ${rescue}
     ${memoryHtml(mems)}
     ${tripSection('Gerade unterwegs', cur.filter(x => x !== feat), covers)}
     ${tripSection('Geplant', soon.filter(x => x !== feat), covers)}
+    ${tripSection('Kürzlich zurück', pastLeft.filter(x => x.s.ago <= 60), covers)}
     ${pastLeft.length ? `<section class="sec"><a class="card mem-link" href="#/memories">${ico('heart', 'fill')}<div><b>Erinnerungen</b><small>${plural(past.length, 'vergangene Reise', 'vergangene Reisen')} – mit Fotos, Tagebuch und Rückblick</small></div><span>›</span></a></section>` : ''}
     ${trips.some(t => t.center) ? '<section class="sec"><div class="sec-head"><h2>Deine Reisekarte</h2></div><div id="worldmap" class="world-map"></div></section>' : ''}
   </main>
@@ -628,7 +630,7 @@ async function rescueTrip(id) {
 }
 async function storeCounts() {
   const out = [];
-  for (const s of [...STORES, ...GLOBAL]) { try { out.push([s, (await db.all(s)).length]); } catch { out.push([s, '?']); } }
+  for (const s of [...STORES, ...GLOBAL]) { try { out.push([s, await db.count(s)]); } catch { out.push([s, '?']); } }
   return out;
 }
 
@@ -1466,7 +1468,7 @@ function tripForm(t, pre) {
       persistOnce();
       if (!t) location.hash = `#/trip/${o.id}`;
     },
-    onDelete: t ? async () => { await db.deleteTrip(t.id); location.hash = ''; } : null,
+    onDelete: t ? async () => { logAdd({ t: 'delete', title: t.title, id: t.id }); await db.deleteTrip(t.id); location.hash = ''; } : null,
     delLabel: 'Reise löschen',
     delAsk: t ? `„${t.title}“ mit allen Orten, Fotos, Routen und Einträgen endgültig löschen?` : ''
   });
@@ -1996,7 +1998,7 @@ async function importBackup(file) {
       if (!t.seed || incoming.has(t.id) || t.updatedAt !== t.createdAt) continue;
       let used = false;
       for (const s of STORES) if (s !== 'trips' && (await db.byTrip(s, t.id)).length) used = true;
-      if (!used) await db.del('trips', t.id);
+      if (!used) { logAdd({ t: 'delete', title: t.title, id: t.id }); await db.del('trips', t.id); }
     }
     for (const s of [...STORES, ...GLOBAL]) for (const row of data.stores[s] || []) {
       if (s === 'photos') {
@@ -2024,6 +2026,7 @@ async function openSettings() {
   const seeded = (() => { try { return localStorage.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
     <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? '✅ Speicher dauerhaft gesichert' : '⚠️ Speicher noch nicht dauerhaft gesichert'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
+    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
     <h3>Als App installieren</h3>
     ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
       : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
@@ -2078,6 +2081,7 @@ const A = {
   packSave: savePackTemplate,
   tipSave: ({ id }) => saveTip(id),
   rescueTrip: ({ id }) => rescueTrip(id),
+  lossOk: () => { lossWarn = null; refresh(); },
   tipMore: (_, el) => el.classList.toggle('open'),
   tipsReload: () => { tipsState.err = ''; if (D) { D.t.tips = null; refresh(); } },
   tipJump: ({ k }) => { document.getElementById('tk-' + k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); },
@@ -2299,6 +2303,34 @@ setInterval(() => {
   updRecBar();
 }, 1000);
 
+// ---------- Protokoll (nur auf diesem Gerät), damit sich verschwundene Daten nachvollziehen lassen ----------
+const LOG_KEY = 'rj.log';
+function logRead() { try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; } }
+function logAdd(e) { try { const l = logRead(); l.push({ at: Date.now(), v: APP_VERSION, ...e }); localStorage.setItem(LOG_KEY, JSON.stringify(l.slice(-60))); } catch { /* egal */ } }
+let lossWarn = null;
+async function logStart() {
+  const c = Object.fromEntries(await storeCounts());
+  const persisted = await navigator.storage?.persisted?.().catch(() => null);
+  const prev = logRead().filter(x => x.t === 'start').at(-1);
+  const titles = (await db.all('trips')).map(t => t.title).slice(0, 12);
+  const dels = prev ? logRead().filter(x => x.t === 'delete' && x.at > prev.at) : [];
+  // Warnen nur, wenn mehr Reisen fehlen als in der App gelöscht wurden – oder Einträge/Fotos auf einen Schlag weg sind
+  const tripsGone = prev && prev.trips - c.trips > dels.length;
+  const bulkGone = prev && !dels.length && prev.entries + prev.photos >= 5 && c.entries + c.photos < (prev.entries + prev.photos) / 2;
+  if (tripsGone || bulkGone) {
+    lossWarn = { prev, now: c, dels };
+    logAdd({ t: 'loss', from: { trips: prev.trips, entries: prev.entries, photos: prev.photos }, to: { trips: c.trips, entries: c.entries, photos: c.photos }, byApp: dels.length });
+  }
+  logAdd({ t: 'start', trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
+}
+const fLogTime = ms => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function lossHtml() {
+  if (!lossWarn) return '';
+  const { prev, now, dels } = lossWarn;
+  const lost = [['trips', 'Reise', 'Reisen'], ['entries', 'Tagebucheintrag', 'Tagebucheinträge'], ['photos', 'Foto', 'Fotos']].filter(([k]) => now[k] < prev[k]).map(([k, a, b]) => plural(prev[k] - now[k], a, b));
+  return `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Seit dem letzten Öffnen fehlt etwas</h3><p>Am ${esc(fLogTime(prev.at))} noch gespeichert: ${esc(plural(prev.trips, 'Reise', 'Reisen'))}${prev.titles?.length ? ` (${esc(prev.titles.join(', '))})` : ''}. Seitdem verschwunden: ${esc(lost.join(', '))}.</p><p class="small">${dels.length ? `In der App gelöscht wurde dazwischen: ${esc(dels.map(d => `„${d.title}“ am ${fLogTime(d.at)}`).join(', '))}.` : 'Über „Löschen“ in der App ist das nicht passiert. Mach bitte einen Screenshot vom Verlauf in den Einstellungen, damit sich die Ursache finden lässt.'}</p><button class="btn" data-act="lossOk">Verstanden</button></div></section>`;
+}
+
 // Beim ersten Start die Fuerteventura-Reise anlegen
 async function seed() {
   try { if (localStorage.getItem('rj.seeded')) return; localStorage.setItem('rj.seeded', '1'); } catch { return; }
@@ -2312,6 +2344,7 @@ addEventListener('rj-db-blocked', () => {
 (async () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   try { await seed(); } catch (e) { console.error(e); }
+  try { await logStart(); } catch (e) { console.error(e); }
   await render();
   if (route.shared) takeShared();
   resumeRec().catch(() => {});

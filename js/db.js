@@ -41,6 +41,7 @@ async function run(store, mode, fn) {
 export const db = {
   get: (s, id) => run(s, 'readonly', o => o.get(id)),
   all: s => run(s, 'readonly', o => o.getAll()),
+  count: s => run(s, 'readonly', o => o.count()),
   byTrip: (s, tripId) => run(s, 'readonly', o => o.index('tripId').getAll(tripId)),
   async put(s, v) { v.updatedAt = Date.now(); v.createdAt ??= v.updatedAt; await run(s, 'readwrite', o => o.put(v)); return v; },
   raw: (s, v) => run(s, 'readwrite', o => o.put(v)),
