@@ -564,3 +564,16 @@ details.voy p.li::before { content: '•'; position: absolute; left: 2px; color:
 .insp-ask.open .filters { flex-wrap: wrap; overflow: visible; }
 .insp-ask.open .chip { min-width: calc(50% - 4px); flex: 1 1 calc(50% - 4px); padding: 8px 12px; }
 .insp-ask.open .chip[data-v=""] { display: none; }
+/* Eure Ideen */
+.ideas-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.idea { display: flex; gap: 12px; background: var(--card); border-radius: 18px; padding: 14px; box-shadow: 0 4px 14px rgba(6, 60, 70, .08); }
+.idea-ico { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--soft); color: var(--accent); }
+.idea.own .idea-ico { color: var(--sea); }
+.idea-ico svg { width: 22px; height: 22px; }
+.idea-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.idea-body h3 { margin: 0; font-size: 18px; }
+.idea-body p { margin: 0; }
+.idea-body .small svg { width: 14px; height: 14px; vertical-align: -2px; }
+.idea-notes { white-space: pre-line; }
+.idea-body .row-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.idea-heart.on { color: var(--accent); border-color: var(--accent); }

@@ -24,7 +24,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 const ui = { insp: (() => { try { return JSON.parse(localStorage.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -310,6 +310,7 @@ async function renderHome(my) {
   if (tab === 'inspire') {
     app.innerHTML = `${head}<main class="wrap insp">
       <section class="sec"><h2 class="insp-title">Wohin als Nächstes?</h2><p class="muted">Ideen für eure nächste Reise – filtere nach Reisezeit, Art und Anreise.</p></section>
+      <section class="sec ideas" id="inspIdeas"></section>
       <div class="insp-ask${ui.insp.len ? '' : ' open'}" id="inspAsk"><h3>Wie lange soll die Reise werden?</h3><div class="filters">${[['', 'Noch offen', ''], ...I.LENS].map(([v, l, , sub]) => `<button class="chip${(ui.insp.len || '') === v ? ' on' : ''}" data-act="inspF" data-k="len" data-v="${v}">${l}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Wann?</label><div class="filters">${[['', 'Egal'], ...I.MONTHS_LONG.map((m, i) => [String(i + 1), m])].map(([v, l]) => `<button class="chip${String(ui.insp.month || '') === v ? ' on' : ''}" data-act="inspF" data-k="month" data-v="${v}">${l}</button>`).join('')}</div></div>
       <div class="insp-f"><label>Was?</label><div class="filters">${[['', 'Alles'], ...I.KINDS].map(([v, l]) => `<button class="chip${(ui.insp.kind || '') === v ? ' on' : ''}" data-act="inspF" data-k="kind" data-v="${v}">${l}</button>`).join('')}</div></div>
@@ -318,7 +319,7 @@ async function renderHome(my) {
       <div id="inspList"></div>
       <p class="muted small">Flugzeiten ab Hamburg aus der Entfernung berechnet (reine Flugzeit, Direktflug angenommen) – echte Verbindungen können länger dauern. Autofahrten ohne Pausen. Fotos: Wikipedia. Wetter vom Vorjahr: Open-Meteo.</p>
     </main>${fab}`;
-    renderInspList();
+    loadIdeas().catch(() => {}).then(() => { renderInspList(); renderIdeas(); });
     return;
   }
 
@@ -370,7 +371,7 @@ function renderInspList() {
     <ul class="insp-hi">${d.hi.map(h => `<li>${esc(h)}</li>`).join('')}</ul>
     <p class="insp-meta">${ico('cal', 'sm')} Beste Zeit: ${esc(I.bestText(d.best))}<br>${ico('route', 'sm')} ${esc(I.travelText(d))}<br>${ico('clock', 'sm')} ${esc(I.daysText(d))}</p>
     <div class="insp-wx" id="wx-${d.id}">${f.month ? `<button class="btn sm ghost" data-act="inspClimate" data-id="${d.id}">☀️ Wie war das Wetter im ${mon}?</button>` : ''}</div>
-    <div class="row-btns"><button class="btn sm primary" data-act="inspPlan" data-id="${d.id}">${ico('plus')} Als Reise planen</button><a class="btn sm ghost" href="https://de.wikivoyage.org/wiki/${encodeURIComponent(d.wiki)}" target="_blank" rel="noopener">${ico('ext')} Reiseführer</a></div></div></article>`).join('')}</div>`
+    <div class="row-btns"><button class="btn sm primary" data-act="inspPlan" data-id="${d.id}">${ico('plus')} Als Reise planen</button><button class="btn sm ghost idea-heart${ideaRefs.has(d.id) ? ' on' : ''}" data-act="ideaToggle" data-id="${d.id}" aria-pressed="${ideaRefs.has(d.id)}">${ico('heart', ideaRefs.has(d.id) ? 'fill' : '')} ${ideaRefs.has(d.id) ? 'Gemerkt' : 'Merken'}</button><a class="btn sm ghost" href="https://de.wikivoyage.org/wiki/${encodeURIComponent(d.wiki)}" target="_blank" rel="noopener">${ico('ext')} Reiseführer</a></div></div></article>`).join('')}</div>`
     : `<div class="empty"><p>Dazu passt nichts aus der Liste. Lockere einen Filter, z. B. die Anreise oder das Budget.</p></div>`);
   if (!destImg) I.destImages().then(m => { destImg = m; for (const el of document.querySelectorAll('.insp-img[data-wiki]')) { const u = m[el.dataset.wiki]; if (u && !el.querySelector('img')) { const svg = el.querySelector('svg.cover'); const img = new Image(); img.loading = 'lazy'; img.alt = ''; img.src = u; img.onload = () => svg?.remove(); el.prepend(img); } } }).catch(() => { destImg = {}; });
 }
@@ -383,6 +384,79 @@ async function inspClimate(id, btn) {
     const r = n => n == null ? '–' : Math.round(n);
     box.innerHTML = `<div class="insp-clim"><b>${I.MONTHS_LONG[month - 1]} ${c.y}</b><span>☀️ ${r(c.max)} °C tags · ${r(c.min)} °C nachts</span><span>🌧️ ${plural(c.rainDays, 'Regentag', 'Regentage')}${c.sun != null ? ` · ☀ ${String(Math.round(c.sun * 10) / 10).replace('.', ',')} Std. Sonne/Tag` : ''}</span></div>`;
   } catch { box.innerHTML = `<button class="btn sm ghost" data-act="inspClimate" data-id="${id}">Wetter gerade nicht erreichbar – nochmal</button>`; }
+}
+// ---------- Eure Ideen: eigene Ziele und gemerkte Ziele ----------
+let ideas = [], ideaRefs = new Set();
+async function loadIdeas() {
+  ideas = (await db.all('templates')).filter(x => x.kind === 'dest').sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  ideaRefs = new Set(ideas.filter(x => x.ref).map(x => x.ref));
+}
+const ideaDest = x => x.ref ? I.DESTS.find(d => d.id === x.ref) : x.ll ? { id: 'own-' + x.id, ll: x.ll, car: I.driveH({ ll: x.ll }) <= 12, tags: x.cat ? [x.cat] : [] } : null;
+async function renderIdeas() {
+  const box = $('#inspIdeas');
+  if (!box) return;
+  await loadIdeas();
+  const card = x => {
+    const d = ideaDest(x);
+    if (x.ref) {
+      if (!d) return '';
+      return `<article class="idea"><div class="idea-ico">${ico('heart', 'fill')}</div><div class="idea-body"><h3>${esc(d.name)}</h3><p class="muted small">${esc(d.country)} · Beste Zeit: ${esc(I.bestText(d.best))}</p><p class="small">${ico('route', 'sm')} ${esc(I.travelText(d))}</p>
+        <div class="row-btns"><button class="btn sm primary" data-act="inspPlan" data-id="${esc(d.id)}">${ico('plus')} Als Reise planen</button><button class="btn sm ghost" data-act="ideaToggle" data-id="${esc(d.id)}">Entfernen</button></div></div></article>`;
+    }
+    const kind = (I.KINDS.find(k => k[0] === x.cat) || [])[1];
+    const meta = [x.region, kind, x.when && `Wann: ${x.when}`, x.budget && I.budgetText(+x.budget)].filter(Boolean).join(' · ');
+    return `<article class="idea own"><div class="idea-ico">${ico('compass')}</div><div class="idea-body"><h3>${esc(x.name)}</h3>${meta ? `<p class="muted small">${esc(meta)}</p>` : ''}
+      ${d ? `<p class="small">${ico('route', 'sm')} ${esc(I.travelText(d))}</p>` : ''}
+      ${x.notes ? `<p class="small idea-notes">${esc(x.notes)}</p>` : ''}
+      ${x.link ? `<p class="small"><a href="${esc(/^https?:/i.test(x.link) ? x.link : 'https://' + x.link)}" target="_blank" rel="noopener">${ico('ext', 'sm')} Link öffnen</a></p>` : ''}
+      <div class="row-btns"><button class="btn sm primary" data-act="ideaPlan" data-id="${esc(x.id)}">${ico('plus')} Als Reise planen</button><button class="btn sm ghost" data-act="ideaEdit" data-id="${esc(x.id)}">${ico('edit', 'sm')} Bearbeiten</button></div></div></article>`;
+  };
+  box.innerHTML = `<div class="sec-head"><h2>Eure Ideen</h2><button class="btn sm sea" data-act="ideaNew">${ico('plus', 'sm')} Eigenes Ziel</button></div>
+    ${ideas.length ? `<div class="ideas-list">${ideas.map(card).join('')}</div>` : `<div class="card empty slim"><p>Sammelt hier Ziele, die euch gefallen: eigene Ideen über „Eigenes Ziel“ oder mit <b>♡ Merken</b> aus der Liste unten.</p></div>`}`;
+}
+function ideaForm(x) {
+  formSheet({
+    title: x ? 'Ziel bearbeiten' : 'Eigenes Ziel',
+    fields: [
+      { k: 'name', label: 'Wohin?', req: true, ph: 'z. B. Gardasee, Japan, Oma in Freiburg' },
+      { k: 'region', label: 'Land oder Region', ph: 'z. B. Italien' },
+      { k: 'loc', label: 'Wo auf der Karte? (für die Flug- und Fahrzeit ab Hamburg)', type: 'location' },
+      { type: 'row', fields: [{ k: 'cat', label: 'Art', type: 'select', opts: [['', '—'], ...I.KINDS] }, { k: 'budget', label: 'Budget', type: 'select', opts: [['', '—'], ['1', '€ günstig'], ['2', '€€ mittel'], ['3', '€€€ teuer']] }] },
+      { k: 'when', label: 'Wann am besten? (optional)', ph: 'z. B. im Frühling, zur Kirschblüte' },
+      { k: 'notes', label: 'Warum dorthin? Ideen, Tipps', type: 'textarea', ph: 'z. B. Empfehlung von Anna, Hotel mit Seeblick …' },
+      { k: 'link', label: 'Link (optional)', ph: 'z. B. Hotel, Artikel, Instagram' }
+    ],
+    values: x ? { ...x, loc: x.ll ? { lat: x.ll[0], lng: x.ll[1] } : null } : {},
+    center: x?.ll,
+    pin: 'sight',
+    onPick: r => { fill('#f_name', r.name); fill('#f_region', r.label.split(',').slice(-1)[0].trim()); },
+    onSave: async v => {
+      const o = x ? { ...x } : { id: U.uid(), kind: 'dest' };
+      Object.assign(o, { name: v.name, region: v.region, cat: v.cat, budget: v.budget, when: v.when, notes: v.notes, link: v.link, ll: v.loc ? [v.loc.lat, v.loc.lng] : null });
+      await db.put('templates', o); persistOnce();
+      toast(x ? 'Gespeichert' : `„${o.name}“ steht jetzt bei euren Ideen`);
+      renderIdeas();
+    },
+    onDelete: x ? async () => { await db.del('templates', x.id); renderIdeas(); } : null,
+    delLabel: 'Ziel löschen',
+    delAsk: x ? `„${x.name}“ aus euren Ideen löschen?` : ''
+  });
+}
+async function ideaToggle(ref) {
+  await loadIdeas();
+  const ex = ideas.find(x => x.ref === ref);
+  if (ex) await db.del('templates', ex.id); else await db.put('templates', { id: U.uid(), kind: 'dest', ref });
+  const d = I.DESTS.find(x => x.id === ref);
+  toast(ex ? `„${d?.name}“ entfernt` : `„${d?.name}“ gemerkt – steht oben bei euren Ideen`);
+  await renderIdeas();
+  for (const b of document.querySelectorAll(`.idea-heart[data-id="${ref}"]`)) { const on = !ex; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); b.innerHTML = `${ico('heart', on ? 'fill' : '')} ${on ? 'Gemerkt' : 'Merken'}`; }
+}
+function ideaPlan(id) {
+  const x = ideas.find(i => i.id === id);
+  if (!x) return;
+  const d = ideaDest(x);
+  const len = I.LENS.find(l => l[0] === ui.insp.len);
+  tripForm(null, { title: x.name, destination: x.region || '', loc: x.ll ? { lat: x.ll[0], lng: x.ll[1] } : null, notes: [len && `Geplante Dauer: ${len[1]} (${len[3]})`, d && `Anreise: ${I.travelText(d)}`, x.when && `Wann: ${x.when}`, x.notes, x.link].filter(Boolean).join('\n') });
 }
 function inspPlan(id) {
   const d = I.DESTS.find(x => x.id === id);
@@ -1987,6 +2061,10 @@ const A = {
   },
   inspClimate: ({ id }) => inspClimate(id),
   inspPlan: ({ id }) => inspPlan(id),
+  ideaNew: () => ideaForm(),
+  ideaEdit: async ({ id }) => { await loadIdeas(); ideaForm(ideas.find(x => x.id === id)); },
+  ideaToggle: ({ id }) => ideaToggle(id),
+  ideaPlan: ({ id }) => ideaPlan(id),
   editTrip: () => tripForm(D.t),
   quickAdd: openQuickAdd,
   addHotel: () => hotelForm(),
