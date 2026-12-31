@@ -58,3 +58,7 @@ Optional sichert die App jede Änderung in den eigenen Dropbox-App-Ordner (`js/b
 ## Testversion
 
 Neue Versionen laufen zuerst unter `/reisejournal-test/` (eigenes Repository). `js/env.js` erkennt den Pfad und trennt Datenbank, Einstellungen, Zwischenspeicher und Dropbox-Ordner von der Live-App. Erst nach Freigabe kommt der Stand nach `main`.
+
+## Speicher
+
+Jede Änderung liegt doppelt auf dem Handy: in der Datenbank (`js/db.js`) und als einzelne Dateien (`js/vault.js`). Beim Start vergleicht die App beide und holt Fehlendes zurück. Löschen verschiebt in einen Papierkorb (30 Tage). Ist auf dem Handy alles weg, holt die App den vollständigsten Stand aus Dropbox, solange die Verbindung dort noch gespeichert ist.

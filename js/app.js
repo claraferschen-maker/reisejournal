@@ -4,6 +4,7 @@ import * as W from './weather.js';
 import * as T from './tips.js';
 import * as I from './inspire.js';
 import * as B from './backup.js';
+import { vault } from './vault.js';
 import { ls, TEST, SHARED_CACHE } from './env.js';
 import * as U from './util.js';
 import { ico, CATS, EXP_CATS, MOODS } from './icons.js';
@@ -26,7 +27,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 const ui = { insp: (() => { try { return JSON.parse(ls.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -1554,7 +1555,7 @@ function tripForm(t, pre) {
     },
     onDelete: t ? async () => { logAdd({ t: 'delete', title: t.title, id: t.id }); await db.deleteTrip(t.id); location.hash = ''; } : null,
     delLabel: 'Reise löschen',
-    delAsk: t ? `„${t.title}“ mit allen Orten, Fotos, Routen und Einträgen endgültig löschen?` : ''
+    delAsk: t ? `„${t.title}“ mit allen Orten, Fotos, Routen und Einträgen löschen? Du kannst sie 30 Tage lang in den Einstellungen zurückholen.` : ''
   });
 }
 
@@ -2078,6 +2079,14 @@ async function dropSample(stores) {
 }
 
 // ---------- Automatische Sicherung (Dropbox) ----------
+// Alles weg, obwohl in der App nichts gelöscht wurde: von selbst den vollständigsten Stand aus Dropbox holen
+async function autoRestore() {
+  if (!B.connected() || !B.info().counts?.trips || (await db.count('trips')) || (await db.trashedTrips()).length) return;
+  if (logRead().some(x => x.t === 'delete' && x.at > B.info().at)) return;
+  const l = await B.snapshots(); if (!l.length) return;
+  const size = x => x.entries + x.photos + x.places;
+  await cloudTake(l.reduce((a, b) => size(b) > size(a) ? b : a).name);
+}
 let restoring = false;
 function cloudText() {
   const s = B.status, at = B.info().at, last = at ? `Zuletzt vollständig gesichert: ${fLogTime(at)}.` : 'Noch nie vollständig gesichert.';
@@ -2198,11 +2207,11 @@ async function openSettings() {
   const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const counts = Object.fromEntries(await storeCounts());
-  const seeded = (() => { try { return ls.getItem('rj.seeded') ? 'ja' : 'nein'; } catch { return '?'; } })();
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
-    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? 'Speicher im Browser: dauerhaft' : '⚠️ Speicher im Browser: nicht dauerhaft'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))} · seeded ${seeded}</small></div>
-    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}${x.newDb ? ', <b>Datenbank neu angelegt</b>' : ''}${x.dataLoss ? `, Browser meldet Datenverlust: ${esc(x.dataLoss)}` : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
+    <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? 'Speicher im Browser: dauerhaft' : '⚠️ Speicher im Browser: nicht dauerhaft'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><span>${vault.ok && !vault.err ? 'Zweite Kopie auf dem Handy: aktiv' : `⚠️ Zweite Kopie auf dem Handy: ${esc(vault.err || 'nicht möglich')}`}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))}</small></div>
+    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}${x.newDb ? ', <b>Datenbank neu angelegt</b>' : ''}${x.healed ? `, <b>${x.healed} fehlende Datensätze aus der Handy-Kopie zurückgeholt</b>` : ''}${x.noCopy ? `, keine Handy-Kopie (${esc(x.noCopy)})` : ''}${x.dataLoss ? `, Browser meldet Datenverlust: ${esc(x.dataLoss)}` : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
     <h3>Automatische Sicherung</h3><div id="cloudBox">${cloudBox()}</div>
+    <div id="trashBox"></div>
     <h3>Als App installieren</h3>
     ${standalone ? '<p>Das Reisejournal läuft als installierte App.</p>'
       : iOS ? '<p>Tippe in Safari unten auf „Teilen“ und dann auf „Zum Home-Bildschirm“. Danach startet das Reisejournal wie eine normale App, auch ohne Internet.</p>'
@@ -2218,6 +2227,8 @@ async function openSettings() {
     <h3>Quellen</h3>
     <p class="muted small">Karten © OpenStreetMap-Mitwirkende · Satellitenbilder © Esri · Ortssuche über Nominatim (OpenStreetMap)</p>
   </div>`);
+  const tr = await db.trashedTrips().catch(() => []), box = $('#trashBox');
+  if (tr.length && box) box.innerHTML = `<h3>Papierkorb</h3><p class="muted small">Gelöschte Reisen bleiben 30 Tage hier.</p>${tr.map(t => `<div class="btns"><button class="btn" data-act="untrash" data-id="${esc(t.id)}">„${esc(t.title)}“ zurückholen</button><span class="muted small">gelöscht ${esc(fLogTime(t.at))}</span></div>`).join('')}`;
 }
 
 function openQuickAdd() {
@@ -2234,6 +2245,7 @@ const A = {
   cloudRestore: () => cloudRestore(),
   cloudTake: ({ name }) => cloudTake(name),
   cloudResume: () => cloudTake(B.info().open),
+  untrash: async ({ id }) => { toast('Reise wird zurückgeholt …', 60000); await db.untrash(id); logAdd({ t: 'untrash' }); closeAll(); await render(); toast('Die Reise ist wieder da'); },
   cloudRun: () => B.run(true),
   cloudOff: async () => { if (await ask('Automatische Sicherung trennen? Die Sicherungen in deiner Dropbox bleiben, aber neue Änderungen werden nicht mehr gesichert.', 'Trennen')) { B.disconnect(); render(); } },
   newTrip: () => tripForm(),
@@ -2517,7 +2529,7 @@ async function logStart() {
     lossWarn = { prev, now: c, dels };
     logAdd({ t: 'loss', from: { trips: prev.trips, entries: prev.entries, photos: prev.photos }, to: { trips: c.trips, entries: c.entries, photos: c.photos }, byApp: dels.length });
   }
-  logAdd({ t: 'start', newDb: dbInfo.created || undefined, dataLoss: dbInfo.dataLoss || undefined, trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
+  logAdd({ t: 'start', healed: vault.healed || undefined, noCopy: vault.ok ? undefined : vault.err || 'nein', newDb: dbInfo.created || undefined, dataLoss: dbInfo.dataLoss || undefined, trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
 }
 const fLogTime = ms => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function lossHtml() {
@@ -2527,22 +2539,16 @@ function lossHtml() {
   return `<section class="sec"><div class="card rescue"><h3>${ico('heart', 'fill')} Seit dem letzten Öffnen fehlt etwas</h3><p>Am ${esc(fLogTime(prev.at))} noch gespeichert: ${esc(plural(prev.trips, 'Reise', 'Reisen'))}${prev.titles?.length ? ` (${esc(prev.titles.join(', '))})` : ''}. Seitdem verschwunden: ${esc(lost.join(', '))}.</p><p class="small">${dels.length ? `In der App gelöscht wurde dazwischen: ${esc(dels.map(d => `„${d.title}“ am ${fLogTime(d.at)}`).join(', '))}.` : 'Über „Löschen“ in der App ist das nicht passiert. Mach bitte einen Screenshot vom Verlauf in den Einstellungen, damit sich die Ursache finden lässt.'}</p>${B.connected() ? '<button class="btn primary" data-act="cloudRestore">Aus der Sicherung zurückholen</button> ' : ''}<button class="btn" data-act="lossOk">Verstanden</button></div></section>`;
 }
 
-// Beim ersten Start die Fuerteventura-Reise anlegen
-async function seed() {
-  try { if (ls.getItem('rj.seeded')) return; ls.setItem('rj.seeded', '1'); } catch { return; }
-  if ((await db.all('trips')).length) return;
-  await db.put('trips', { id: U.uid(), title: 'Fuerteventura', destination: 'Kanarische Inseln, Spanien', start: '2026-12-13', end: '2026-12-20', startTime: '', countdown: true, center: [28.36, -14.02], currency: 'EUR', companions: '', notes: '', packing: [], seed: true });
-}
-
 addEventListener('rj-db-blocked', () => {
   app.innerHTML = `<div class="wrap"><div class="empty">${ico('settings')}<h2>Kurz neu starten, bitte</h2><p>Das Reisejournal wurde aktualisiert, aber eine ältere Version der App ist noch im Hintergrund geöffnet. Deine Reisen sind sicher gespeichert – sie werden nur gerade nicht angezeigt.</p><p style="text-align:left;max-width:420px;margin:12px auto"><b>So geht’s:</b><br>1. Öffne die Übersicht der zuletzt benutzten Apps (Viereck-Taste oder vom unteren Rand nach oben wischen und halten).<br>2. Wische das Reisejournal weg – und auch Chrome, falls die App dort in einem Tab offen ist.<br>3. Öffne das Reisejournal wieder.</p></div></div>`;
 });
 (async () => {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-  try { await seed(); } catch (e) { console.error(e); }
   try { await logStart(); } catch (e) { console.error(e); }
   B.start();
   await render();
+  if (vault.healed) toast(`${plural(vault.healed, 'fehlender Datensatz', 'fehlende Datensätze')} automatisch zurückgeholt`, 6000);
+  autoRestore().catch(console.error);
   if (route.shared) takeShared();
   resumeRec().catch(() => {});
 })();

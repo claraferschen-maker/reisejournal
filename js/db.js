@@ -1,4 +1,5 @@
-// Lokale Datenbank (IndexedDB). Alles bleibt auf diesem Gerät.
+// Lokale Datenbank (IndexedDB). Jede Änderung geht zusätzlich in eine zweite, unabhängige Kopie (vault.js).
+import { openVault, mirrorPut, mirrorDel, trashedTrips, untrash } from './vault.js';
 import { DB_NAME as NAME } from './env.js';
 const VERSION = 2;
 export const STORES = ['trips', 'hotels', 'places', 'entries', 'photos', 'routes', 'people', 'expenses', 'cars'];
@@ -32,9 +33,16 @@ function open() {
 }
 
 async function run(store, mode, fn) {
+  await ready();
+  return exec(store, mode, fn);
+}
+let readying;
+// Vor dem ersten Zugriff: Datenbank mit der zweiten Kopie abgleichen, Fehlendes zurückholen
+export const ready = () => readying ??= openVault([...STORES, ...GLOBAL], { all: s => exec(s, 'readonly', o => o.getAll()), put: (s, v) => exec(s, 'readwrite', o => o.put(v)) });
+async function exec(store, mode, fn) {
   const d = await open();
   return new Promise((resolve, reject) => {
-    const t = d.transaction(store, mode);
+    const t = d.transaction(store, mode, { durability: 'strict' });
     let out;
     const req = fn(t.objectStore(store));
     if (req) req.onsuccess = () => { out = req.result; };
@@ -49,10 +57,12 @@ export const db = {
   all: s => run(s, 'readonly', o => o.getAll()),
   count: s => run(s, 'readonly', o => o.count()),
   byTrip: (s, tripId) => run(s, 'readonly', o => o.index('tripId').getAll(tripId)),
-  async put(s, v) { v.updatedAt = Date.now(); v.createdAt ??= v.updatedAt; await run(s, 'readwrite', o => o.put(v)); return v; },
-  raw: (s, v) => run(s, 'readwrite', o => o.put(v)),
-  del: (s, id) => run(s, 'readwrite', o => o.delete(id)),
-  clear: s => run(s, 'readwrite', o => o.clear()),
+  async put(s, v) { v.updatedAt = Date.now(); v.createdAt ??= v.updatedAt; await db.raw(s, v); return v; },
+  // Gespeichert gilt erst, wenn auch die zweite Kopie geschrieben ist; klappt die nicht, bleibt die Datenbank trotzdem gültig
+  async raw(s, v) { await run(s, 'readwrite', o => o.put(v)); await mirrorPut(s, v).catch(() => {}); },
+  async del(s, id) { await run(s, 'readonly', o => o.count()); await mirrorDel(s, id).catch(() => {}); await run(s, 'readwrite', o => o.delete(id)); },
+  trashedTrips,
+  untrash: id => untrash(id, STORES, db.raw),
   async deleteTrip(id) {
     for (const s of STORES) {
       if (s === 'trips') continue;
