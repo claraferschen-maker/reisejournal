@@ -27,7 +27,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 35;
+const APP_VERSION = 36;
 const ui = { insp: (() => { try { return JSON.parse(ls.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------

@@ -1,7 +1,7 @@
 // Automatische Sicherung in ein privates GitHub-Repository der Nutzerin. Der Schlüssel liegt nur auf dem Handy und gilt nur für dieses Repository.
 // Jeder Stand ist eine neue Datei. Diese Datei enthält bewusst keinen Löschbefehl: alte Stände bleiben immer erhalten.
 import { db, STORES, GLOBAL } from './db.js';
-import { ls, CLOUD_ROOT } from './env.js';
+import { ls, CLOUD_ROOT, TEST } from './env.js';
 
 const API = 'https://api.github.com', ROOT = CLOUD_ROOT.slice(1);
 export const REPO = 'reisejournal-daten';
@@ -11,6 +11,9 @@ const WAIT = 10000, MAX_WAIT = 120000;
 const read = () => { try { return JSON.parse(ls.getItem(LS)) || {}; } catch { return {}; } };
 let S = read();
 const save = o => { S = { ...S, ...o }; ls.setItem(LS, JSON.stringify(S)); };
+
+// Wurde die Sicherung schon in der Testversion verbunden, übernimmt die richtige App nur diese Verbindung (eigener Ordner, eigene Daten).
+if (!TEST && !('rt' in S)) try { const t = JSON.parse(localStorage.getItem('test.' + LS)); if (t?.rt && t.repo) save({ rt: t.rt, repo: t.repo, branch: t.branch }); } catch { /* dann eben neu verbinden */ }
 
 // state: off | ok | wait | busy | offline | empty | error
 export const status = { state: S.rt ? 'wait' : 'off', msg: '', done: 0, total: 0 };
