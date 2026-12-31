@@ -1,5 +1,5 @@
 // Testversion (eigener Pfad „reisejournal-test“) und Live-App teilen sich dieselbe Adresse und damit den Browser-Speicher.
-// Darum bekommt die Testversion überall eigene Namen: Datenbank, Einstellungen, Zwischenspeicher, Dropbox-Ordner.
+// Darum bekommt die Testversion überall eigene Namen: Datenbank, Einstellungen, Zwischenspeicher, Sicherungs-Ordner.
 export const TEST = /\/reisejournal-test\//.test(location.pathname);
 export const DB_NAME = TEST ? 'reisejournal-test' : 'reisejournal';
 export const SHARED_CACHE = TEST ? 'rjtest-shared' : 'rj-shared';

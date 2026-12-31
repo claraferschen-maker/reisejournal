@@ -27,7 +27,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 const ui = { insp: (() => { try { return JSON.parse(ls.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -2078,8 +2078,8 @@ async function dropSample(stores) {
   }
 }
 
-// ---------- Automatische Sicherung (Dropbox) ----------
-// Alles weg, obwohl in der App nichts gelöscht wurde: von selbst den vollständigsten Stand aus Dropbox holen
+// ---------- Automatische Sicherung (privates GitHub-Repository) ----------
+// Alles weg, obwohl in der App nichts gelöscht wurde: von selbst den vollständigsten Stand aus der Sicherung holen
 async function autoRestore() {
   if (!B.connected() || !B.info().counts?.trips || (await db.count('trips')) || (await db.trashedTrips()).length) return;
   if (logRead().some(x => x.t === 'delete' && x.at > B.info().at)) return;
@@ -2092,11 +2092,11 @@ function cloudText() {
   const s = B.status, at = B.info().at, last = at ? `Zuletzt vollständig gesichert: ${fLogTime(at)}.` : 'Noch nie vollständig gesichert.';
   if (B.connected() && B.info().open && !restoring) return ['warn', 'Zurückholen wurde unterbrochen', 'Es fehlen noch Daten. Tipp hier, dann geht es weiter.'];
   switch (s.state) {
-    case 'ok': return ['ok', 'Alles gesichert', `Stand ${fLogTime(at)} in deiner Dropbox.`];
+    case 'ok': return ['ok', 'Alles gesichert', `Stand ${fLogTime(at)} in deinem privaten GitHub-Speicher.${B.info().big ? ` ${plural(B.info().big, 'großes Video ist', 'große Videos sind')} nur auf dem Handy.` : ''}`];
     case 'busy': return ['busy', s.total ? `Fotos werden gesichert: ${s.done} von ${s.total}` : 'Wird gesichert …', 'Lass die App kurz offen.'];
     case 'wait': return ['busy', 'Neue Änderungen, Sicherung folgt gleich', last];
     case 'offline': return ['warn', 'Noch nicht gesichert: kein Internet', `${last} Es geht von selbst weiter.`];
-    case 'empty': return ['warn', 'Auf dem Handy sind keine Daten', 'In Dropbox wurde nichts überschrieben.'];
+    case 'empty': return ['warn', 'Auf dem Handy sind keine Daten', 'In der Sicherung wurde nichts überschrieben.'];
     case 'error': return ['warn', 'Sicherung klappt gerade nicht', `${s.msg} ${last}`];
     default: return ['warn', 'Deine Reisen sind nicht gesichert', 'Sie liegen nur auf diesem Handy.'];
   }
@@ -2115,42 +2115,39 @@ function cloudBox() {
 B.listen(() => { const x = $('#cloudBar'); if (x) x.innerHTML = cloudBar(); const y = $('#cloudBox'); if (y) y.innerHTML = cloudBox(); });
 function cloudSetup() {
   closeAll();
-  const key = B.info().key;
-  const s = openSheet(`${head('Sicherung einrichten')}<div class="sheet-body cloud-setup">
-    <p>Danach landet jede Änderung von selbst in deiner Dropbox. Das machst du nur einmal, am besten am Computer oder in Ruhe am Handy.</p>
-    <h3>1. Eigenen Dropbox-Zugang anlegen</h3>
-    <ol><li><a href="https://www.dropbox.com/developers/apps/create" target="_blank" rel="noopener">Diese Dropbox-Seite öffnen</a> und anmelden.</li><li><b>Scoped access</b> wählen, dann <b>App folder</b>.</li><li>Einen Namen eintragen, den es noch nicht gibt, z. B. „Reisejournal“ mit ein paar Ziffern, und auf <b>Create app</b> tippen.</li><li>Im Reiter <b>Permissions</b> Haken setzen bei <b>files.content.write</b> und <b>files.content.read</b>, dann <b>Submit</b>.</li><li>Zurück im Reiter <b>Settings</b> den <b>App key</b> kopieren. Das „App secret“ brauchst du nicht, gib es niemandem.</li></ol>
-    <div class="fld"><label for="cKey">App key</label><input id="cKey" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(key)}" placeholder="z. B. ab12cd34ef56gh7"></div>
-    <h3>2. Verbinden</h3>
-    <p><a class="btn sea" id="cGo" target="_blank" rel="noopener" aria-disabled="true">Bei Dropbox erlauben</a></p>
-    <p class="muted small">Dropbox zeigt dir danach einen Code. Kopier ihn, komm hierher zurück und füg ihn ein.</p>
-    <div class="fld"><label for="cCode">Code von Dropbox</label><input id="cCode" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+  const s = openSheet(`${head('Sicherung einrichten')}<form class="cloud-form" novalidate><div class="sheet-body cloud-setup">
+    <p>Danach landet jede Änderung von selbst in deinem privaten GitHub-Speicher. Das machst du nur einmal. Öffne die Links am besten in Chrome.</p>
+    <h3>1. Privaten Speicher anlegen</h3>
+    <ol><li><a href="https://github.com/new?name=${B.REPO}&visibility=private" target="_blank" rel="noopener">Diese GitHub-Seite öffnen</a>. Der Name muss <b>${B.REPO}</b> sein.</li><li>Prüfen, dass <b>Private</b> gewählt ist, dann <b>Create repository</b>.</li></ol>
+    <h3>2. Schlüssel anlegen</h3>
+    <ol><li><a href="https://github.com/settings/personal-access-tokens/new?name=Reisejournal&expires_in=none&contents=write" target="_blank" rel="noopener">Diese GitHub-Seite öffnen</a>.</li><li>Bei <b>Expiration</b> „No expiration“ wählen.</li><li>Bei <b>Repository access</b>: <b>Only select repositories</b>, dann nur <b>${B.REPO}</b> auswählen.</li><li>Bei <b>Permissions</b> muss <b>Contents</b> auf <b>Read and write</b> stehen.</li><li>Unten <b>Generate token</b>, dann den Schlüssel kopieren.</li></ol>
+    <h3>3. Verbinden</h3>
+    <input type="text" name="username" value="Reisejournal Sicherung" autocomplete="username" hidden>
+    <div class="fld"><label for="cTok">Schlüssel</label><input id="cTok" type="password" autocomplete="current-password" placeholder="github_pat_…"><p class="hint">Bleibt nur auf diesem Handy. Schick ihn niemandem. Speichert Chrome ihn als Passwort, brauchst du auf einem neuen Handy keinen neuen.</p></div>
     <p class="cloud-err" id="cErr" role="alert" hidden></p></div>
-    <div class="sheet-foot"><button class="btn primary" id="cOk">Verbinden</button></div>`);
-  const k = $('#cKey', s.el), go = $('#cGo', s.el), err = $('#cErr', s.el), ok = $('#cOk', s.el);
-  const fail = m => { err.textContent = m; err.hidden = !m; };
-  const upd = async () => { const v = k.value.trim(), good = /^[a-z0-9]{10,24}$/i.test(v); if (good) go.href = await B.authUrl(v); else go.removeAttribute('href'); go.setAttribute('aria-disabled', !good); };
-  k.addEventListener('input', upd); upd();
-  go.addEventListener('click', () => { if (!go.href) fail('Trag zuerst den App key ein.'); else fail(''); });
-  ok.onclick = async () => {
-    const code = $('#cCode', s.el).value.trim();
-    if (!go.href || !code) { fail(go.href ? 'Es fehlt noch der Code von Dropbox.' : 'Trag zuerst den App key ein.'); return; }
+    <div class="sheet-foot"><button class="btn primary" id="cOk" type="submit">Verbinden</button></div></form>`);
+  const err = $('#cErr', s.el), ok = $('#cOk', s.el);
+  const fail = m => { err.textContent = m; err.hidden = !m; if (m) err.scrollIntoView({ block: 'center' }); };
+  $('.cloud-form', s.el).addEventListener('submit', async e => {
+    e.preventDefault();
+    const tok = $('#cTok', s.el).value.trim();
+    if (!/^(github_pat_|ghp_)\w{20,}$/.test(tok)) { fail('Das ist kein vollständiger GitHub-Schlüssel. Er beginnt mit „github_pat_“.'); return; }
     ok.disabled = true; fail('');
     try {
-      await B.connect(code);
-      closeAll(); toast('Mit Dropbox verbunden'); await render();
+      await B.connect(tok);
+      closeAll(); toast('Sicherung verbunden'); await render();
       const c = Object.fromEntries(await storeCounts());
       const old = await B.snapshots().catch(() => []);
       if (old.length && old[0].entries + old[0].photos + old[0].places > c.entries + c.photos + c.places) await cloudRestore(); else B.run(true);
-    } catch (e) { fail(e.message); ok.disabled = false; }
-  };
+    } catch (x) { fail(x.message); ok.disabled = false; }
+  });
 }
 async function cloudRestore() {
   closeAll();
   toast('Sicherungen werden gesucht …', 60000);
   let l;
   try { l = await B.snapshots(); } catch (e) { toast(e instanceof TypeError ? 'Kein Internet' : e.message, 6000); return; }
-  toast(l.length ? 'Sicherungen gefunden' : 'In deiner Dropbox liegt noch keine Sicherung', l.length ? 600 : 5000);
+  toast(l.length ? 'Sicherungen gefunden' : 'Es gibt noch keine Sicherung', l.length ? 600 : 5000);
   if (!l.length) return;
   // Neueste Stände, dazu immer der mit den meisten Einträgen und Fotos
   const size = x => x.entries + x.photos + x.places;
@@ -2247,7 +2244,7 @@ const A = {
   cloudResume: () => cloudTake(B.info().open),
   untrash: async ({ id }) => { toast('Reise wird zurückgeholt …', 60000); await db.untrash(id); logAdd({ t: 'untrash' }); closeAll(); await render(); toast('Die Reise ist wieder da'); },
   cloudRun: () => B.run(true),
-  cloudOff: async () => { if (await ask('Automatische Sicherung trennen? Die Sicherungen in deiner Dropbox bleiben, aber neue Änderungen werden nicht mehr gesichert.', 'Trennen')) { B.disconnect(); render(); } },
+  cloudOff: async () => { if (await ask('Automatische Sicherung trennen? Die Sicherungen auf GitHub bleiben, aber neue Änderungen werden nicht mehr gesichert.', 'Trennen')) { B.disconnect(); render(); } },
   newTrip: () => tripForm(),
   inspF: ({ k, v }) => {
     ui.insp[k] = ['kind', 'travel', 'len'].includes(k) ? v || null : v ? +v : null;

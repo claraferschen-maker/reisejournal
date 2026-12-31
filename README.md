@@ -53,12 +53,12 @@ Dann http://localhost:8080 öffnen.
 
 ## Automatische Sicherung
 
-Optional sichert die App jede Änderung in den eigenen Dropbox-App-Ordner (`js/backup.js`, Anmeldung per PKCE, ohne Geheimnis im Code). Jeder Stand ist eine neue Datei unter `stand/`, Fotos und Sprachnotizen liegen einmalig unter `medien/`. Die App löscht oder überschreibt dort nie etwas.
+Optional sichert die App jede Änderung in ein eigenes, privates GitHub-Repository `reisejournal-daten` (`js/backup.js`). Der Zugangsschlüssel liegt nur auf dem Handy. Jeder Stand ist eine neue Datei unter `stand/`, Fotos und Sprachnotizen liegen einmalig unter `medien/`. Die App löscht oder überschreibt dort nie etwas.
 
 ## Testversion
 
-Neue Versionen laufen zuerst unter `/reisejournal-test/` (eigenes Repository). `js/env.js` erkennt den Pfad und trennt Datenbank, Einstellungen, Zwischenspeicher und Dropbox-Ordner von der Live-App. Erst nach Freigabe kommt der Stand nach `main`.
+Neue Versionen laufen zuerst unter `/reisejournal-test/` (eigenes Repository). `js/env.js` erkennt den Pfad und trennt Datenbank, Einstellungen, Zwischenspeicher und Sicherungs-Ordner von der Live-App. Erst nach Freigabe kommt der Stand nach `main`.
 
 ## Speicher
 
-Jede Änderung liegt doppelt auf dem Handy: in der Datenbank (`js/db.js`) und als einzelne Dateien (`js/vault.js`). Beim Start vergleicht die App beide und holt Fehlendes zurück. Löschen verschiebt in einen Papierkorb (30 Tage). Ist auf dem Handy alles weg, holt die App den vollständigsten Stand aus Dropbox, solange die Verbindung dort noch gespeichert ist.
+Jede Änderung liegt doppelt auf dem Handy: in der Datenbank (`js/db.js`) und als einzelne Dateien (`js/vault.js`). Beim Start vergleicht die App beide und holt Fehlendes zurück. Löschen verschiebt in einen Papierkorb (30 Tage). Ist auf dem Handy alles weg, holt die App den vollständigsten Stand aus der Sicherung, solange die Verbindung dort noch gespeichert ist.
