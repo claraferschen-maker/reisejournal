@@ -27,7 +27,7 @@ let FORM = null;         // aktives Formular
 let LB = null;           // Foto-Ansicht
 let installPrompt = null;
 let persistAsked = false;
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 const ui = { insp: (() => { try { return JSON.parse(ls.getItem('rj.insp')) || {}; } catch { return {}; } })(), placeFilter: 'all', placeQuery: '', expAll: false, focus: null, focusRoute: null };
 
 // ---------- kleine Bausteine ----------
@@ -130,6 +130,8 @@ function ask(text, ok = 'Löschen', danger = true, only = false) {
 }
 const head = t => `<div class="sheet-head"><h2>${esc(t)}</h2><button type="button" class="icon-btn" data-act="closeSheet" aria-label="Schließen">${ico('close')}</button></div>`;
 
+// Ohne Dateityp bietet Android nur Kamera und Galerie an. Mit diesen Typen öffnet sich die Dateiauswahl („Downloads“ usw.).
+const DOCS = '.zip,.html,.htm,application/zip,application/x-zip-compressed,text/html,application/octet-stream';
 function pickFiles(accept = 'image/*', multiple = true) {
   return new Promise(res => {
     const inp = document.createElement('input');
@@ -2206,7 +2208,7 @@ async function openSettings() {
   const counts = Object.fromEntries(await storeCounts());
   openSheet(`${head('Einstellungen & Backup')}<div class="sheet-body settings">
     <div class="ver-box"><b>App-Version ${APP_VERSION}</b><span>${persisted ? 'Speicher im Browser: dauerhaft' : '⚠️ Speicher im Browser: nicht dauerhaft'}</span><span>Gespeichert auf diesem Gerät: ${plural(counts.trips, 'Reise', 'Reisen')} · ${plural(counts.places, 'Ort', 'Orte')} · ${plural(counts.photos, 'Foto', 'Fotos')} · ${plural(counts.entries, 'Tagebucheintrag', 'Tagebucheinträge')} · ${plural(counts.routes, 'Route', 'Routen')}</span><span>${vault.ok && !vault.err ? 'Zweite Kopie auf dem Handy: aktiv' : `⚠️ Zweite Kopie auf dem Handy: ${esc(vault.err || 'nicht möglich')}`}</span><small>${esc(location.host + location.pathname)} · ${esc(Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(' · '))}</small></div>
-    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}${x.newDb ? ', <b>Datenbank neu angelegt</b>' : ''}${x.healed ? `, <b>${x.healed} fehlende Datensätze aus der Handy-Kopie zurückgeholt</b>` : ''}${x.noCopy ? `, keine Handy-Kopie (${esc(x.noCopy)})` : ''}${x.dataLoss ? `, Browser meldet Datenverlust: ${esc(x.dataLoss)}` : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
+    <details class="logbox"><summary>Verlauf auf diesem Gerät</summary><ol>${logRead().slice(-25).reverse().map(x => `<li><b>${esc(fLogTime(x.at))}</b> · V${x.v} · ${x.t === 'start' ? `geöffnet: ${plural(x.trips, 'Reise', 'Reisen')}${x.titles?.length ? ` (${esc(x.titles.join(', '))})` : ''}, ${x.entries} Einträge, ${x.photos} Fotos${x.persisted === false ? ', Speicher nicht dauerhaft' : ''}${x.newDb ? ', <b>Datenbank neu angelegt</b>' : ''}${x.last ? `, davor zuletzt am ${esc(fLogTime(x.last.at))}: ${x.last.trips} Reisen, ${x.last.entries} Einträge, ${x.last.photos} Fotos` : ''}${x.healed ? `, <b>${x.healed} fehlende Datensätze aus der Handy-Kopie zurückgeholt</b>` : ''}${x.noCopy ? `, keine Handy-Kopie (${esc(x.noCopy)})` : ''}${x.dataLoss ? `, Browser meldet Datenverlust: ${esc(x.dataLoss)}` : ''}` : x.t === 'delete' ? `Reise „${esc(x.title)}“ gelöscht` : x.t === 'loss' ? `<span class="warn">fehlt seit ${x.seen ? esc(fLogTime(x.seen)) : 'dem letzten Öffnen'}: Reisen ${x.from.trips}→${x.to.trips}, Einträge ${x.from.entries}→${x.to.entries}, Fotos ${x.from.photos}→${x.to.photos}${x.byApp ? '' : ' (nicht über „Löschen“)'}</span>` : esc(x.t)}</li>`).join('') || '<li>Noch nichts aufgezeichnet.</li>'}</ol></details>
     <h3>Automatische Sicherung</h3><div id="cloudBox">${cloudBox()}</div>
     <div id="trashBox"></div>
     <h3>Als App installieren</h3>
@@ -2395,7 +2397,7 @@ const A = {
     await finishRoute(r);
     refresh();
   },
-  importGpx: () => pickFiles('', true).then(async fs => {
+  importGpx: () => pickFiles('.gpx,application/gpx+xml,application/xml,text/xml,application/octet-stream', true).then(async fs => {
     let n = 0;
     for (const f of fs) {
       try {
@@ -2408,7 +2410,7 @@ const A = {
     }
     if (n) { toast(`${plural(n, 'Route', 'Routen')} importiert`); refresh(); }
   }),
-  importTimeline: () => pickFiles('', false).then(([f]) => f && importTimeline(f)),
+  importTimeline: () => pickFiles('.json,application/json,text/plain,application/octet-stream', false).then(([f]) => f && importTimeline(f)),
   routeMenu: ({ id }) => {
     const r = D.routes.find(x => x.id === id); if (!r) return;
     openSheet(`${head(r.name)}<div class="sheet-body"><p class="muted">${esc(U.fWeek(r.date))} · ${U.fKm(r.distance || 0)}${r.duration ? ' · ' + U.fDur(r.duration) : ''} · ${r.points.length} Punkte</p><div class="btns"><button class="btn sea" data-act="routeShow" data-id="${esc(id)}">${ico('map', 'sm')} Auf der Karte</button><button class="btn" data-act="routeEdit" data-id="${esc(id)}">${ico('edit', 'sm')} Bearbeiten</button><button class="btn" data-act="routeExport" data-id="${esc(id)}">${ico('share', 'sm')} GPX exportieren</button></div></div>`);
@@ -2455,8 +2457,8 @@ const A = {
     else t.classList.toggle('gone');
   },
   exportBackup: () => exportBackup().catch(e => toast('Backup fehlgeschlagen: ' + e.message, 5000)),
-  importBackup: () => pickFiles('', false).then(([f]) => f && importBackup(f)),
-  importReview: () => pickFiles('', false).then(([f]) => f && importReviewFile(f)),
+  importBackup: () => pickFiles(DOCS, false).then(([f]) => f && importBackup(f)),
+  importReview: () => pickFiles(DOCS, false).then(([f]) => f && importReviewFile(f)),
   persist: async () => { const ok = await navigator.storage?.persist?.().catch(() => false); toast(ok ? 'Speicher ist jetzt dauerhaft gesichert' : 'Der Browser hat es abgelehnt – installiere das Reisejournal als App.', 5000); closeSheet(); },
   install: async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; closeSheet(); }
 };
@@ -2513,10 +2515,22 @@ const LOG_KEY = 'rj.log';
 function logRead() { try { return JSON.parse(ls.getItem(LOG_KEY)) || []; } catch { return []; } }
 function logAdd(e) { try { const l = logRead(); l.push({ at: Date.now(), v: APP_VERSION, ...e }); ls.setItem(LOG_KEY, JSON.stringify(l.slice(-60))); } catch { /* egal */ } }
 let lossWarn = null;
+// Letzten Stand nach jeder Änderung festhalten, damit auch ein Verlust nach der ersten Eingabe auffällt
+let lastT = 0;
+async function noteLast() {
+  try {
+    const c = Object.fromEntries(await storeCounts());
+    const l = { at: Date.now(), trips: c.trips, entries: c.entries, photos: c.photos, titles: (await db.all('trips')).map(t => t.title).slice(0, 12) };
+    ls.setItem('rj.last', JSON.stringify(l));
+  } catch { /* egal */ }
+}
+addEventListener('rj-change', () => { clearTimeout(lastT); lastT = setTimeout(noteLast, 800); });
+const readLast = () => { try { return JSON.parse(ls.getItem('rj.last')); } catch { return null; } };
 async function logStart() {
   const c = Object.fromEntries(await storeCounts());
   const persisted = await navigator.storage?.persisted?.().catch(() => null);
-  const prev = logRead().filter(x => x.t === 'start').at(-1);
+  const seen = logRead().filter(x => x.t === 'start').at(-1), last = readLast();
+  const prev = last && (!seen || last.at > seen.at) ? last : seen;
   const titles = (await db.all('trips')).map(t => t.title).slice(0, 12);
   const dels = prev ? logRead().filter(x => x.t === 'delete' && x.at > prev.at) : [];
   // Warnen nur, wenn mehr Reisen fehlen als in der App gelöscht wurden – oder Einträge/Fotos auf einen Schlag weg sind
@@ -2524,9 +2538,9 @@ async function logStart() {
   const bulkGone = prev && !dels.length && prev.entries + prev.photos >= 5 && c.entries + c.photos < (prev.entries + prev.photos) / 2;
   if (tripsGone || bulkGone) {
     lossWarn = { prev, now: c, dels };
-    logAdd({ t: 'loss', from: { trips: prev.trips, entries: prev.entries, photos: prev.photos }, to: { trips: c.trips, entries: c.entries, photos: c.photos }, byApp: dels.length });
+    logAdd({ t: 'loss', seen: prev.at, from: { trips: prev.trips, entries: prev.entries, photos: prev.photos }, to: { trips: c.trips, entries: c.entries, photos: c.photos }, byApp: dels.length });
   }
-  logAdd({ t: 'start', healed: vault.healed || undefined, noCopy: vault.ok ? undefined : vault.err || 'nein', newDb: dbInfo.created || undefined, dataLoss: dbInfo.dataLoss || undefined, trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
+  logAdd({ t: 'start', last: last && (vault.healed || lossWarn) ? { at: last.at, trips: last.trips, entries: last.entries, photos: last.photos } : undefined, healed: vault.healed || undefined, noCopy: vault.ok ? undefined : vault.err || 'nein', newDb: dbInfo.created || undefined, dataLoss: dbInfo.dataLoss || undefined, trips: c.trips, places: c.places, entries: c.entries, photos: c.photos, routes: c.routes, persisted, titles });
 }
 const fLogTime = ms => new Date(ms).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 function lossHtml() {
